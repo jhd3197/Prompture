@@ -56,7 +56,7 @@ class Settings(BaseSettings):
 
     # OpenAI
     openai_api_key: str | None = None
-    openai_model: str = "gpt-3.5-turbo"
+    openai_model: str = "gpt-6-luna"
 
     # Administrative billing access is opt-in and separate from inference keys.
     openai_admin_key: SecretStr | None = None
@@ -96,12 +96,12 @@ class Settings(BaseSettings):
 
     # Google
     google_api_key: str | None = None
-    google_model: str = "gemini-1.5-pro"
+    google_model: str = "gemini-4-carbon"
 
     # Google Vertex AI (Gemini + Claude via Model Garden)
     google_vertex_api_key: str | None = None
     google_vertex_project_id: str | None = None
-    google_vertex_location: str = "us-central1"
+    google_vertex_location: str | None = None  # Each transport chooses its supported default region.
     google_vertex_model: str = "gemini-2.5-flash"
     google_vertex_access_token: str | None = None
 
@@ -143,6 +143,7 @@ class Settings(BaseSettings):
     cachibot_endpoint: str = "https://cachibot.ai/api/v1"
 
     # Stability AI (image generation)
+    comfy_api_key: str | None = None
     stability_api_key: str | None = None
     stability_endpoint: str | None = None
 

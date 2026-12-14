@@ -1,9 +1,10 @@
-"""Async OpenAI DALL-E image generation driver. Requires the ``openai`` package (>=1.0.0)."""
+"""Asynchronous OpenAI Images API generation and editing."""
 
 from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from typing import Any
 
 try:
@@ -14,14 +15,16 @@ except ImportError:
 from ..infra.cost_mixin import ImageCostMixin
 from ..media.image import image_from_base64, image_from_bytes
 from .async_img_gen_base import AsyncImageGenDriver
-from .openai_img_gen_driver import OpenAIImageGenDriver
+from .openai_img_gen_driver import OpenAIImageGenDriver, _edit_request, _gpt_image_cost, _image_mime, _image_options
 
 logger = logging.getLogger(__name__)
 
 
 class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
-    """Async image generation via OpenAI DALL-E 2/3 API."""
+    """Asynchronous OpenAI image generation and edits."""
 
+    supports_edit = True
+    max_edit_images = 16
     supports_multiple = OpenAIImageGenDriver.supports_multiple
     supports_size_variants = OpenAIImageGenDriver.supports_size_variants
     supported_sizes = OpenAIImageGenDriver.supported_sizes
@@ -29,7 +32,7 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
 
     IMAGE_PRICING = OpenAIImageGenDriver.IMAGE_PRICING
 
-    def __init__(self, api_key: str | None = None, model: str = "dall-e-3"):
+    def __init__(self, api_key: str | None = None, model: str = "gpt-image-2.6-flare"):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.model = model
         if AsyncOpenAI is not None:
@@ -60,27 +63,30 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
                 return await self.client.images.generate(**kwargs)
             except BadRequestError as exc:
                 param = OpenAIImageGenDriver._unknown_param(exc)
-                if param and param in kwargs and param not in required:
+                if (
+                    not kwargs.get("model", "").startswith("gpt-image-2.6-")
+                    and param
+                    and param in kwargs
+                    and param not in required
+                ):
                     logger.warning("OpenAI rejected image param %r; retrying without it", param)
                     kwargs.pop(param, None)
                     continue
                 raise
 
-    async def _collect_images(self, data: Any) -> tuple[list, str | None]:
+    async def _collect_images(self, data: Any, media_type: str = "image/png") -> tuple[list, str | None]:
         """Normalize an images response, whether it carries ``b64_json`` or a ``url``."""
         images: list = []
         revised_prompt: str | None = None
         for item in data:
             b64 = getattr(item, "b64_json", None)
             if b64:
-                images.append(image_from_base64(b64, media_type="image/png"))
+                images.append(image_from_base64(b64, media_type=media_type))
             else:
                 url = getattr(item, "url", None)
                 if not url:
-                    raise RuntimeError(
-                        "OpenAI image response contained neither b64_json nor url"
-                    )
-                images.append(image_from_bytes(await self._download_image(url), media_type="image/png"))
+                    raise RuntimeError("OpenAI image response contained neither b64_json nor url")
+                images.append(image_from_bytes(await self._download_image(url), media_type=media_type))
             revised = getattr(item, "revised_prompt", None)
             if revised and revised_prompt is None:
                 revised_prompt = revised
@@ -110,6 +116,8 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
 
         batch_size = 1 if is_dalle3 else n
 
+        usage_cost = 0.0
+        usage_complete = True
         remaining = n
         while remaining > 0:
             batch_n = min(batch_size, remaining) if is_dalle3 else remaining
@@ -129,16 +137,26 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
                 kwargs["quality"] = quality
             # dall-e-2: no extra kwargs; response_format intentionally omitted.
 
+            if model.startswith("gpt-image-2.6-"):
+                kwargs.update(_image_options(options))
             resp = await self._generate(**kwargs)
 
-            batch_images, batch_revised = await self._collect_images(resp.data)
+            batch_images, batch_revised = await self._collect_images(resp.data, _image_mime(resp, options))
             images.extend(batch_images)
             if batch_revised and revised_prompt is None:
                 revised_prompt = batch_revised
 
+            if model.startswith("gpt-image-2.6-"):
+                part_cost = _gpt_image_cost(resp)
+                usage_complete = usage_complete and part_cost is not None
+                usage_cost += part_cost or 0.0
             remaining -= batch_n
 
-        cost = self._calculate_image_cost("openai", model, size=size, quality=quality, n=n)
+        cost = (
+            usage_cost
+            if model.startswith("gpt-image-2.6-")
+            else self._calculate_image_cost("openai", model, size=size, quality=quality, n=n)
+        )
 
         return {
             "images": images,
@@ -147,7 +165,39 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
                 "size": size,
                 "revised_prompt": revised_prompt,
                 "cost": round(cost, 6),
+                **(
+                    {"cost_status": "estimated" if usage_complete else "partial"}
+                    if model.startswith("gpt-image-2.6-")
+                    else {}
+                ),
                 "model_name": f"openai/{model}",
+                "raw_response": {},
+            },
+        }
+
+    async def edit_image(
+        self, image: bytes | Sequence[bytes], prompt: str, options: dict[str, Any], *, mask: bytes | None = None
+    ) -> dict[str, Any]:
+        if self.client is None:
+            raise RuntimeError("OpenAI client is not configured")
+        kwargs = _edit_request(self.model, image, prompt, options, mask)
+        resp = await self.client.images.edit(**kwargs)
+        images, revised = await self._collect_images(resp.data, _image_mime(resp, options))
+        model, size = kwargs["model"], kwargs["size"]
+        cost = (
+            _gpt_image_cost(resp)
+            if model.startswith("gpt-image-2.6-")
+            else self._calculate_image_cost("openai", model, size=size, n=len(images))
+        )
+        return {
+            "images": images,
+            "meta": {
+                "image_count": len(images),
+                "size": size,
+                "revised_prompt": revised,
+                "model_name": f"openai/{model}",
+                "cost": round(cost or 0, 6),
+                "cost_status": "estimated" if cost is not None else "unknown",
                 "raw_response": {},
             },
         }

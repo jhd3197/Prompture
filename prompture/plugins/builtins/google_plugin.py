@@ -44,12 +44,12 @@ class GooglePlugin(ProviderPlugin):
             img_gen_sync=DriverSpec(
                 "google_img_gen_driver.GoogleImageGenDriver",
                 google_kw,
-                "imagen-3.0-generate-002",
+                "gemini-nano-banana-3",
             ),
             img_gen_async=DriverSpec(
                 "async_google_img_gen_driver.AsyncGoogleImageGenDriver",
                 google_kw,
-                "imagen-3.0-generate-002",
+                "gemini-nano-banana-3",
             ),
             display_name="Google Gemini",
             is_configured_check="google_api_key",
@@ -83,7 +83,10 @@ class GooglePlugin(ProviderPlugin):
             img_gen_sync=DriverSpec(
                 "vertex_img_gen_driver.VertexImageGenDriver",
                 vertex_img_kw,
-                "gemini-2.5-flash-image",
+                "gemini-nano-banana-3",
+            ),
+            img_gen_async=DriverSpec(
+                "vertex_img_gen_driver.AsyncVertexImageGenDriver", vertex_img_kw, "gemini-nano-banana-3"
             ),
             display_name="Google Vertex AI",
             is_configured_fn=_google_vertexai_is_configured,

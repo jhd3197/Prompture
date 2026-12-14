@@ -25,6 +25,7 @@ from .openai_driver import (
     _extract_openai_tool_calls,
     _openai_prompt_cache_key,
     _resolve_api,
+    request_api,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,12 +46,13 @@ class AsyncOpenAIDriver(CostMixin, AsyncDriver):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gpt-4o-mini",
+        model: str = "gpt-6-luna",
         base_url: str | None = None,
         *,
         api: str | None = None,
     ):
         # None picks by model (see default_openai_api).
+        self._explicit_api = api
         self.api = _resolve_api(api, model)
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.model = model
@@ -86,7 +88,7 @@ class AsyncOpenAIDriver(CostMixin, AsyncDriver):
         return await self._do_generate(self._prepare_messages(messages), options)
 
     async def _do_generate(self, messages: list[dict[str, str]], options: dict[str, Any]) -> dict[str, Any]:
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -163,7 +165,7 @@ class AsyncOpenAIDriver(CostMixin, AsyncDriver):
 
         messages = self._prepare_messages(messages)
         tools = prepare_tools(tools, get_chat_profile("openai"), options)
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options, tools=bool(tools)) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -236,7 +238,7 @@ class AsyncOpenAIDriver(CostMixin, AsyncDriver):
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield response chunks via OpenAI streaming API."""
         messages = self._prepare_messages(messages)
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -312,7 +314,7 @@ class AsyncOpenAIDriver(CostMixin, AsyncDriver):
         from ._openai_chat import get_chat_profile, prepare_tools
 
         tools = prepare_tools(tools, get_chat_profile("openai"), options)
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options, tools=bool(tools)) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -336,3 +338,15 @@ class AsyncOpenAIDriver(CostMixin, AsyncDriver):
             self, self._prepare_messages(messages), tools, options, provider="openai"
         ):
             yield ev
+
+    async def retrieve_response(self, response_id: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Resume a background Responses job by its provider-issued ID."""
+        from ._openai_responses import result_from_response
+
+        response = await self.client.responses.retrieve(response_id)
+        return result_from_response(self, response, response.model, options or {})
+
+    async def cancel_response(self, response_id: str) -> dict[str, Any]:
+        """Cancel an in-progress background response and return its status."""
+        response = await self.client.responses.cancel(response_id)
+        return {"response_id": response.id, "status": response.status}

@@ -107,6 +107,8 @@ class CostMixin:
         cached_tokens: int | float = 0,
         cache_creation_tokens: int | float = 0,
         cache_write_multiplier: float = 1.0,
+        cache_creation_12h_tokens: int | None = None,
+        completion_window: str | None = None,
         cache_creation_5m_tokens: int | float | None = None,
         cache_creation_1h_tokens: int | float | None = None,
         service_tier: str | None = None,
@@ -145,6 +147,9 @@ class CostMixin:
             else:
                 multiplier *= tier_multiplier
                 applied.append("service_tier:" + tier)
+        if completion_window in ("2h", "8h") and provider_key == "openai":
+            multiplier *= 0.7 if completion_window == "2h" else 0.6
+            applied.append("completion_window:" + completion_window)
         if inference_geo and inference_geo != "global":
             geo_multiplier = rules.get("geographies", {}).get(inference_geo)
             # For OpenAI this flag describes a regional processing endpoint.
@@ -158,7 +163,9 @@ class CostMixin:
         effective = {key: float(value) * multiplier for key, value in rates.items()}
         long_context = rules.get("long_context", {})
         if prompt_tokens > long_context.get("threshold", float("inf")):
-            if tier in {"default", "standard", "batch", "flex"}:
+            if tier in {"default", "standard", "standard_only", "batch", "flex"} or tier in rules.get(
+                "service_tiers", {}
+            ):
                 for key in ("input", "cache_read", "cache_write"):
                     if key in effective:
                         effective[key] *= long_context["input_multiplier"]
@@ -234,8 +241,15 @@ class CostMixin:
                     unpriced.append("tool:" + tool)
             else:
                 unpriced.append("tool:" + tool)
-        breakdown["total"] = sum(breakdown.values())
         cache_spend = breakdown["cache_read"] + breakdown["cache_write_5m"] + breakdown["cache_write_1h"]
+        if provider_key == "openai" and cache_creation_12h_tokens is not None:
+            longer = min(max(0, cache_creation_12h_tokens), created)
+            breakdown.pop("cache_write_5m")
+            breakdown.pop("cache_write_1h")
+            breakdown["cache_write_30m"] = (created - longer) * write_rate / 1_000_000
+            breakdown["cache_write_12h"] = longer * write_rate * 2 / 1_000_000
+            cache_spend = breakdown["cache_read"] + breakdown["cache_write_30m"] + breakdown["cache_write_12h"]
+        breakdown["total"] = sum(breakdown.values())
         return {
             "cost": breakdown["total"],
             "cost_status": "unknown" if not available else ("partial" if unpriced else "estimated"),

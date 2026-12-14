@@ -34,10 +34,13 @@ class TestDiscovery:
     @patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"})
     def test_get_available_models_openai(self):
         """Test that OpenAI models are detected when API key is present."""
-        models = get_available_models()
-        # Check for some known OpenAI models
-        assert "openai/gpt-4o" in models
-        assert "openai/gpt-3.5-turbo" in models
+        from prompture.drivers.openai_driver import OpenAIDriver
+
+        # An unavailable live catalog must fall back to the bundled provider models.
+        with patch.object(OpenAIDriver, "list_models", return_value=None):
+            models = get_available_models()
+        assert "openai/gpt-6-luna" in models
+        assert "openai/gpt-6.3-astra" in models
 
     @patch.dict(os.environ, {}, clear=True)
     def test_get_available_models_no_keys(self):

@@ -7,18 +7,20 @@ Fal model ids (e.g. ``fal-ai/flux/dev``, ``fal-ai/stable-diffusion-v35-medium``)
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 
 from ..infra.cost_mixin import ImageCostMixin
-from ..media.image import image_from_url
+from ..media.image import _guess_media_type_from_bytes, image_from_url
 from .async_img_gen_base import AsyncImageGenDriver
 from .fal_video_gen_driver import _QUEUE_BASE, _get_fal_api_key
-from .img_gen_base import ImageGenDriver
+from .img_gen_base import ImageGenDriver, edit_images_list
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +31,24 @@ def _build_img_input(prompt: str, options: dict[str, Any]) -> dict[str, Any]:
     payload: dict[str, Any] = {}
     if prompt:
         payload["prompt"] = prompt
-    for key in ("image_url", "image_size", "num_images", "seed", "negative_prompt"):
+    for key in (
+        "image_url",
+        "image_urls",
+        "mask_url",
+        "video_url",
+        "pdf_url",
+        "thinking_level",
+        "enable_web_search",
+        "enable_image_search",
+        "background",
+        "resolution",
+        "aspect_ratio",
+        "output_format",
+        "image_size",
+        "num_images",
+        "seed",
+        "negative_prompt",
+    ):
         if key in options:
             payload[key] = options[key]
     if "image" in options and "image_url" not in options:
@@ -43,6 +62,12 @@ def _build_img_input(prompt: str, options: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_image_urls(result: dict[str, Any]) -> list[str]:
+    if result.get("svg"):
+        return [
+            result[key]["url"]
+            for key in ("svg", "preview_image")
+            if isinstance(result.get(key), dict) and result[key].get("url")
+        ]
     images = result.get("images")
     if isinstance(images, list):
         return [img["url"] for img in images if isinstance(img, dict) and img.get("url")]
@@ -50,6 +75,24 @@ def _extract_image_urls(result: dict[str, Any]) -> list[str]:
     if isinstance(image, dict) and image.get("url"):
         return [image["url"]]
     return []
+
+
+def _edit_options(
+    model: str, image: bytes | Sequence[bytes], options: dict[str, Any], mask: bytes | None
+) -> dict[str, Any]:
+    if options.get("model", model) not in {"google/nano-banana-3", "google/nano-banana-3/edit"}:
+        raise ValueError("Select google/nano-banana-3/edit for this operation")
+
+    def uri(data: bytes) -> str:
+        return f"data:{_guess_media_type_from_bytes(data)};base64,{base64.b64encode(data).decode('ascii')}"
+
+    inputs = edit_images_list(image, 14)
+    result = {**options, "model": "google/nano-banana-3/edit", "image_urls": [uri(i) for i in inputs]}
+    if mask is not None:
+        from ._nano_banana import binary_mask
+
+        result["mask_url"] = uri(binary_mask(mask, inputs[0]))
+    return result
 
 
 class FalImageGenDriver(ImageCostMixin, ImageGenDriver):
@@ -62,6 +105,9 @@ class FalImageGenDriver(ImageCostMixin, ImageGenDriver):
     supports_negative_prompt = True
 
     KNOWN_MODELS = [
+        "google/nano-banana-3",
+        "google/nano-banana-3/edit",
+        "google/nano-banana-3/svg-layering",
         "fal-ai/flux/dev",
         "fal-ai/flux/schnell",
         "fal-ai/stable-diffusion-v35-medium",
@@ -79,6 +125,8 @@ class FalImageGenDriver(ImageCostMixin, ImageGenDriver):
     ):
         self.api_key = _get_fal_api_key(api_key)
         self.model = model
+        self.supports_edit = model in {"google/nano-banana-3", "google/nano-banana-3/edit"}
+        self.max_edit_images = 14 if self.supports_edit else 1
         self.endpoint = (endpoint or os.getenv("FAL_ENDPOINT") or _QUEUE_BASE).rstrip("/")
 
     @classmethod
@@ -90,6 +138,11 @@ class FalImageGenDriver(ImageCostMixin, ImageGenDriver):
             "Authorization": f"Key {self.api_key}",
             "Content-Type": "application/json",
         }
+
+    def edit_image(
+        self, image: bytes | Sequence[bytes], prompt: str, options: dict[str, Any], *, mask: bytes | None = None
+    ) -> dict[str, Any]:
+        return self.generate_image(prompt, _edit_options(self.model, image, options, mask))
 
     def generate_image(self, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
         if not self.api_key:
@@ -121,22 +174,28 @@ class FalImageGenDriver(ImageCostMixin, ImageGenDriver):
                     },
                 }
 
+            queue_model = "/".join(model_id.split("/")[:2])
             self._poll_status(
                 client,
-                model_id,
+                queue_model,
                 request_id,
                 poll_interval=float(options.get("poll_interval", 3)),
                 timeout_seconds=float(options.get("timeout", 300)),
             )
-            result_url = f"{self.endpoint}/{model_id}/requests/{request_id}"
+            result_url = f"{self.endpoint}/{queue_model}/requests/{request_id}"
             r = client.get(result_url, headers=self._headers())
             if r.status_code >= 400:
                 raise RuntimeError(f"Fal result fetch failed: {r.text}")
             result = r.json()
 
         urls = _extract_image_urls(result)
-        images = [image_from_url(u) for u in urls]
-        cost = self._calculate_image_cost("fal", model_id, n=max(len(images), 1))
+        images = [
+            image_from_url(u, media_type="image/svg+xml" if (result.get("svg") or {}).get("url") == u else None)
+            for u in urls
+        ]
+        cost = (result.get("usage") or {}).get("cost")
+        if cost is None:
+            cost = self._calculate_image_cost("fal", model_id, n=max(len(images), 1))
         return {
             "images": images,
             "meta": {
@@ -196,6 +255,8 @@ class AsyncFalImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
     ):
         self.api_key = _get_fal_api_key(api_key)
         self.model = model
+        self.supports_edit = model in {"google/nano-banana-3", "google/nano-banana-3/edit"}
+        self.max_edit_images = 14 if self.supports_edit else 1
         self.endpoint = (endpoint or os.getenv("FAL_ENDPOINT") or _QUEUE_BASE).rstrip("/")
 
     def _headers(self) -> dict[str, str]:
@@ -203,6 +264,11 @@ class AsyncFalImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
             "Authorization": f"Key {self.api_key}",
             "Content-Type": "application/json",
         }
+
+    async def edit_image(
+        self, image: bytes | Sequence[bytes], prompt: str, options: dict[str, Any], *, mask: bytes | None = None
+    ) -> dict[str, Any]:
+        return await self.generate_image(prompt, _edit_options(self.model, image, options, mask))
 
     async def generate_image(self, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
         if not self.api_key:
@@ -234,22 +300,28 @@ class AsyncFalImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
                     },
                 }
 
+            queue_model = "/".join(model_id.split("/")[:2])
             await self._poll_status(
                 client,
-                model_id,
+                queue_model,
                 request_id,
                 poll_interval=float(options.get("poll_interval", 3)),
                 timeout_seconds=float(options.get("timeout", 300)),
             )
-            url = f"{self.endpoint}/{model_id}/requests/{request_id}"
+            url = f"{self.endpoint}/{queue_model}/requests/{request_id}"
             r = await client.get(url, headers=self._headers())
             if r.status_code >= 400:
                 raise RuntimeError(f"Fal result fetch failed: {r.text}")
             result = r.json()
 
         urls = _extract_image_urls(result)
-        images = [image_from_url(u) for u in urls]
-        cost = self._calculate_image_cost("fal", model_id, n=max(len(images), 1))
+        images = [
+            image_from_url(u, media_type="image/svg+xml" if (result.get("svg") or {}).get("url") == u else None)
+            for u in urls
+        ]
+        cost = (result.get("usage") or {}).get("cost")
+        if cost is None:
+            cost = self._calculate_image_cost("fal", model_id, n=max(len(images), 1))
         return {
             "images": images,
             "meta": {

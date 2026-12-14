@@ -1,20 +1,22 @@
-"""Google Imagen image generation driver. Requires the ``google-genai`` package."""
+"""Google Gemini and Imagen image generation driver. Requires the ``google-genai`` package."""
 
 from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from typing import Any
 
 from ..infra.cost_mixin import ImageCostMixin
 from ..media.image import image_from_bytes
+from . import _nano_banana
 from .img_gen_base import ImageGenDriver
 
 logger = logging.getLogger(__name__)
 
 
 class GoogleImageGenDriver(ImageCostMixin, ImageGenDriver):
-    """Image generation via Google Imagen API."""
+    """Image generation via the Gemini and Imagen APIs."""
 
     supports_multiple = True
     supports_size_variants = False
@@ -26,9 +28,16 @@ class GoogleImageGenDriver(ImageCostMixin, ImageGenDriver):
         "imagen-3.0-fast-generate-001": {"default": 0.02},
     }
 
-    def __init__(self, api_key: str | None = None, model: str = "imagen-3.0-generate-002"):
+    def __init__(self, api_key: str | None = None, model: str = _nano_banana.MODEL):
         self.api_key = api_key or os.getenv("GOOGLE_API_KEY")
         self.model = model
+        self.supports_edit = model == _nano_banana.MODEL
+        self.max_edit_images = 14 if self.supports_edit else 1
+        if self.supports_edit:
+            self.supports_multiple = False
+            self.supports_size_variants = True
+            self.supported_sizes = ["1K", "2K", "4K", "8K"]
+            self.max_images = 1
         self._client: Any = None
 
     def _get_client(self) -> Any:
@@ -42,7 +51,7 @@ class GoogleImageGenDriver(ImageCostMixin, ImageGenDriver):
         return self._client
 
     def generate_image(self, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
-        """Generate image(s) using Google Imagen API.
+        """Generate image(s) using the Gemini or Imagen API.
 
         Args:
             prompt: Text description of the desired image.
@@ -52,7 +61,10 @@ class GoogleImageGenDriver(ImageCostMixin, ImageGenDriver):
         from google.genai import types
 
         model = options.get("model", self.model)
-        n = min(options.get("n", 1), self.max_images)
+        if model == _nano_banana.MODEL:
+            response = client.models.generate_content(**_nano_banana.request(prompt, options))
+            return _nano_banana.result(response, "google", options)
+        n = min(options.get("n", 1), 4)
 
         config = types.GenerateImagesConfig(number_of_images=n)
 
@@ -87,3 +99,12 @@ class GoogleImageGenDriver(ImageCostMixin, ImageGenDriver):
                 "raw_response": {},
             },
         }
+
+    def edit_image(
+        self, image: bytes | Sequence[bytes], prompt: str, options: dict[str, Any], *, mask: bytes | None = None
+    ) -> dict[str, Any]:
+        if options.get("model", self.model) != _nano_banana.MODEL:
+            raise ValueError("Select gemini-nano-banana-3 for image editing")
+        client = self._get_client()
+        response = client.models.generate_content(**_nano_banana.request(prompt, options, image, mask))
+        return _nano_banana.result(response, "google", options)

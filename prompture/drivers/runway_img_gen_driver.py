@@ -29,6 +29,7 @@ _TERMINAL_FAIL = {"FAILED", "CANCELLED"}
 
 # Default ratios per model — used when caller does not supply one.
 _DEFAULT_RATIOS: dict[str, str] = {
+    "nano_banana_3": "1024:1024",
     "gen4_image": "1280:720",
     "gen4_image_turbo": "1280:720",
     "gemini_2.5_flash": "1024:1024",
@@ -61,7 +62,7 @@ def _get_runway_api_key(api_key: str | None = None) -> str | None:
     return api_key or os.getenv("RUNWAY_API_KEY") or os.getenv("RUNWAYML_API_SECRET")
 
 
-def _normalize_reference_images(refs: Any) -> list[dict[str, str]]:
+def _normalize_reference_images(refs: Any, *, tag_optional: bool = False) -> list[dict[str, str]]:
     if not refs:
         return []
     if not isinstance(refs, list):
@@ -72,9 +73,9 @@ def _normalize_reference_images(refs: Any) -> list[dict[str, str]]:
             raise ValueError("each reference image must be a dict with 'uri' and 'tag'")
         uri = item.get("uri") or item.get("url")
         tag = item.get("tag")
-        if not uri or not tag:
+        if not uri or (not tag_optional and not tag):
             raise ValueError("reference image entries require both 'uri' and 'tag'")
-        out.append({"uri": str(uri), "tag": str(tag)})
+        out.append({"uri": str(uri), **({"tag": str(tag)} if tag else {})})
     return out
 
 
@@ -100,6 +101,9 @@ class RunwayImageGenDriver(ImageCostMixin, ImageGenDriver):
     max_images = 1
 
     KNOWN_MODELS = [
+        "nano_banana_3",
+        "nano_banana_3_layers",
+        "nano_banana_3_upscale",
         "gen4_image",
         "gen4_image_turbo",
         "gpt_image_2",
@@ -148,12 +152,29 @@ class RunwayImageGenDriver(ImageCostMixin, ImageGenDriver):
         }
 
     def _build_body(self, prompt: str, options: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        model = options.get("model", self.model)
+        if model == "nano_banana_3_upscale":
+            uri = options.get("image_url")
+            resolution = str(options.get("resolution", "2k")).lower()
+            if not uri or resolution not in {"2k", "4k", "8k"}:
+                raise ValueError("Upscale requires image_url and a 2k, 4k or 8k resolution")
+            return model, {"model": model, "imageUri": uri, "resolution": resolution}
+        if model == "nano_banana_3_layers":
+            refs = _normalize_reference_images(options.get("reference_images"), tag_optional=True)
+            if len(refs) != 1:
+                raise ValueError("Layer decomposition requires one reference image")
+            return model, {"model": model, "referenceImages": refs, **({"promptText": prompt} if prompt else {})}
         if not prompt:
             raise ValueError("prompt cannot be empty")
 
-        model = options.get("model", self.model)
         ratio = options.get("ratio") or options.get("aspect_ratio") or _DEFAULT_RATIOS.get(model, "1280:720")
-        if ratio not in _TEXT_TO_IMAGE_RATIOS:
+        if model == "nano_banana_3":
+            dimensions = str(ratio).split(":")
+            if len(dimensions) != 2 or not all(v.isdecimal() and int(v) >= 128 for v in dimensions):
+                raise ValueError("Nano Banana requires pixel dimensions such as 1344:756")
+            if options.get("n", 1) not in range(1, 5):
+                raise ValueError("Nano Banana output count must be between 1 and 4")
+        elif ratio not in _TEXT_TO_IMAGE_RATIOS:
             raise ValueError(
                 f"Unsupported ratio {ratio!r} for text_to_image. Accepted values: {sorted(_TEXT_TO_IMAGE_RATIOS)}"
             )
@@ -169,7 +190,17 @@ class RunwayImageGenDriver(ImageCostMixin, ImageGenDriver):
         elif options.get("quality") is not None:
             raise ValueError(f"'quality' is only supported by gpt_image_2 (got model={model!r})")
 
-        refs = _normalize_reference_images(options.get("reference_images"))
+        if model == "nano_banana_3":
+            for key, wire in (
+                ("thinking_level", "thinkingLevel"),
+                ("output_format", "outputFormat"),
+                ("mask_url", "maskUri"),
+                ("background", "background"),
+                ("n", "outputCount"),
+            ):
+                if key in options:
+                    body[wire] = options[key]
+        refs = _normalize_reference_images(options.get("reference_images"), tag_optional=model == "nano_banana_3")
         if refs:
             body["referenceImages"] = refs
         elif model == "gen4_image_turbo":
@@ -203,9 +234,10 @@ class RunwayImageGenDriver(ImageCostMixin, ImageGenDriver):
 
         model, body = self._build_body(prompt, options)
         headers = self._headers()
+        route = "image_upscale" if model == "nano_banana_3_upscale" else "text_to_image"
 
         with httpx.Client(timeout=120.0) as client:
-            resp = client.post(f"{self.endpoint}/v1/text_to_image", headers=headers, json=body)
+            resp = client.post(f"{self.endpoint}/v1/{route}", headers=headers, json=body)
             if resp.status_code >= 400:
                 raise RuntimeError(f"Runway text_to_image failed: {_format_error(resp.status_code, resp)}")
             task = resp.json()
@@ -282,7 +314,8 @@ class RunwayImageGenDriver(ImageCostMixin, ImageGenDriver):
         options: dict[str, Any],
     ) -> dict[str, Any]:
         outputs = final.get("output") or []
-        images: list[ImageContent] = [image_from_url(url, media_type="image/png") for url in outputs]
+        mime = "image/svg+xml" if body.get("outputFormat") == "svg" else "image/png"
+        images: list[ImageContent] = [image_from_url(url, media_type=mime) for url in outputs]
 
         ratio = body.get("ratio", "")
         size_key = self._cost_size_key(model, ratio, body.get("quality"))
@@ -293,6 +326,18 @@ class RunwayImageGenDriver(ImageCostMixin, ImageGenDriver):
             quality=body.get("quality", "standard"),
             n=max(len(images), 1),
         )
+
+        if model == "nano_banana_3_layers":
+            cost = 0.24
+        elif model == "nano_banana_3_upscale":
+            cost = {"2k": 0.06, "4k": 0.12, "8k": 0.35}[body["resolution"]]
+        elif model == "nano_banana_3":
+            w, h = map(int, ratio.split(":"))
+            pixels = w * h
+            per_image = (
+                0.04 if pixels < 2_000_000 else 0.06 if pixels < 8_000_000 else 0.12 if pixels < 32_000_000 else 0.35
+            )
+            cost = (0.24 if mime == "image/svg+xml" else per_image) * len(images)
 
         return {
             "images": images,

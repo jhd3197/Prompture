@@ -91,6 +91,14 @@ def usage_meta(
         output_details = value(usage, "output_tokens_details" if responses_api else "completion_tokens_details")
         cached = count(input_details, "cached_tokens")
         writes = count(input_details, "cache_write_tokens")
+        lifetimes = value(input_details, "cache_write_tokens_details")
+        if lifetimes is not None:
+            cost_options["cache_creation_12h_tokens"] = count(lifetimes, "ttl_12h_tokens")
+        elif options.get("prompt_cache_retention") == "12h":
+            cost_options["cache_creation_12h_tokens"] = writes
+        window = value(response, "background_options") or options.get("background_options") or {}
+        if value(window, "completion_window"):
+            cost_options["completion_window"] = value(window, "completion_window")
         uncached = max(0, prompt - cached - writes)
         for key in (
             "reasoning_tokens",
