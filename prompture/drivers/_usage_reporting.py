@@ -91,6 +91,14 @@ def usage_meta(
         output_details = value(usage, "output_tokens_details" if responses_api else "completion_tokens_details")
         cached = count(input_details, "cached_tokens")
         writes = count(input_details, "cache_write_tokens")
+        lifetimes = value(input_details, "cache_write_tokens_details")
+        if lifetimes is not None:
+            cost_options["cache_creation_12h_tokens"] = count(lifetimes, "ttl_12h_tokens")
+        elif options.get("prompt_cache_retention") == "12h":
+            cost_options["cache_creation_12h_tokens"] = writes
+        window = value(response, "background_options") or options.get("background_options") or {}
+        if value(window, "completion_window"):
+            cost_options["completion_window"] = value(window, "completion_window")
         uncached = max(0, prompt - cached - writes)
         for key in (
             "reasoning_tokens",
@@ -148,7 +156,11 @@ def usage_meta(
         pricing["pricing"].setdefault("unpriced", []).append("speed:" + details["speed"])
     # Text token rates cannot fully price audio or generated images. Retain the
     # known subtotal and make the missing component visible.
-    if provider == "openai" and any(details.get(k, 0) for k in ("input_audio_tokens", "output_audio_tokens")):
+    # GPT-6.3 Astra bills native audio input at the standard input-token rate.
+    audio_needs_rate = details.get("output_audio_tokens") or (
+        details.get("input_audio_tokens") and not effective_model.startswith("gpt-6.3-astra")
+    )
+    if provider == "openai" and audio_needs_rate:
         pricing["cost_status"] = "partial" if pricing["rates_available"] else "unknown"
         pricing["pricing"].setdefault("unpriced", []).append("audio_tokens")
     result = {

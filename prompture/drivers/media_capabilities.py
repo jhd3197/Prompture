@@ -165,6 +165,17 @@ def _seed_builtins() -> None:
     common_ar = ("1:1", "16:9", "9:16", "4:3", "3:4")
     entries = [
         MediaModelInfo(
+            "nano-banana-3" + suffix,
+            "muapi",
+            "image",
+            "image_to_image" if suffix else "text_to_image",
+            endpoint="nano-banana-3" + suffix,
+            family="gemini-image",
+        )
+        for suffix in ("", "-edit", "-layer-decomposition", "-upscale", "-segment")
+    ]
+    entries += [
+        MediaModelInfo(
             "nano-banana",
             "muapi",
             "image",

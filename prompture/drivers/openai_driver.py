@@ -45,6 +45,17 @@ def _resolve_api(api: str | None, model: str | None) -> str:
     return api
 
 
+def request_api(driver: Any, options: dict[str, Any], *, tools: bool = False) -> str:
+    model = options.get("model", driver.model)
+    api = options.get("api") or getattr(driver, "_explicit_api", None)
+    if not api and model == driver.model:
+        api = getattr(driver, "api", None)
+    api = _resolve_api(api, model)
+    if tools and api == "chat_completions" and default_openai_api(model) == "responses":
+        raise ValueError(f"{model} requires the Responses API for tools")
+    return api
+
+
 def _apply_openai_reporting_options(kwargs: dict[str, Any], options: dict[str, Any]) -> None:
     # timeout: per request, as the Responses path and the Claude driver already take it. Without
     # it a call waits the SDK's 10 minutes per try (with retries) on a stalled connection.
@@ -208,12 +219,13 @@ class OpenAIDriver(CostMixin, Driver):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gpt-4o-mini",
+        model: str = "gpt-6-luna",
         base_url: str | None = None,
         *,
         api: str | None = None,
     ):
         # None picks by model (see default_openai_api).
+        self._explicit_api = api
         self.api = _resolve_api(api, model)
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         # Optional OpenAI-compatible endpoint override (gateways/proxies such as
@@ -262,7 +274,7 @@ class OpenAIDriver(CostMixin, Driver):
         return self._do_generate(self._prepare_messages(messages), options)
 
     def _do_generate(self, messages: list[dict[str, Any]], options: dict[str, Any]) -> dict[str, Any]:
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -340,7 +352,7 @@ class OpenAIDriver(CostMixin, Driver):
 
         messages = self._prepare_messages(messages)
         tools = prepare_tools(tools, get_chat_profile("openai"), options)
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options, tools=bool(tools)) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -413,7 +425,7 @@ class OpenAIDriver(CostMixin, Driver):
     ) -> Iterator[dict[str, Any]]:
         """Yield response chunks via OpenAI streaming API."""
         messages = self._prepare_messages(messages)
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -496,7 +508,7 @@ class OpenAIDriver(CostMixin, Driver):
         from ._openai_chat import get_chat_profile, prepare_tools
 
         tools = prepare_tools(tools, get_chat_profile("openai"), options)
-        if options.get("api", getattr(self, "api", "chat_completions")) == "responses":
+        if request_api(self, options, tools=bool(tools)) == "responses":
             if self.client is None or not hasattr(self.client, "responses"):
                 from ..exceptions import ConfigurationError
 
@@ -518,3 +530,15 @@ class OpenAIDriver(CostMixin, Driver):
         yield from stream_openai_compat_tool_call(
             self, self._prepare_messages(messages), tools, options, provider="openai"
         )
+
+    def retrieve_response(self, response_id: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Resume a background Responses job by its provider-issued ID."""
+        from ._openai_responses import result_from_response
+
+        response = self.client.responses.retrieve(response_id)
+        return result_from_response(self, response, response.model, options or {})
+
+    def cancel_response(self, response_id: str) -> dict[str, Any]:
+        """Cancel an in-progress background response and return its status."""
+        response = self.client.responses.cancel(response_id)
+        return {"response_id": response.id, "status": response.status}

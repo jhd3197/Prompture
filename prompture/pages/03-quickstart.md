@@ -25,12 +25,28 @@ text = "Sarah Johnson is a 32-year-old software engineer at TechCorp."
 result = extract_and_jsonify(
     prompt=text,
     fields=fields,
-    model_name="openai/gpt-3.5-turbo"
+    model_name="openai/gpt-6-luna"
 )
 
 print(result)
 # {"name": "Sarah Johnson", "age": 32, "occupation": "software engineer"}
 ```
+
+## Generate or edit an image
+
+Set `GOOGLE_API_KEY` for Nano Banana 3. The same model is available through `vertex_ai/gemini-nano-banana-3` with Vertex credentials and the `global` location.
+
+```python
+from base64 import b64decode
+from prompture.drivers import get_img_gen_driver_for_model
+
+driver = get_img_gen_driver_for_model("google/gemini-nano-banana-3")
+result = driver.generate_image("Draw a botanical plate of a lemon", {"image_size": "2K"})
+source = b64decode(result["images"][0].data)
+edited = driver.edit_image(source, "Make the background transparent", {"background": "transparent"})
+```
+
+The OpenAI image default is `openai/gpt-image-2.6-flare`. For Stability's hosted image API, configure `COMFY_API_KEY`.
 
 ## Using Pydantic Models (Recommended)
 
@@ -50,7 +66,7 @@ text = "Dr. Alice Smith, 45, is a cardiologist. Email: alice@hospital.com"
 result = extract_with_model(
     model_class=Person,
     prompt=text,
-    model_name="openai/gpt-4"
+    model_name="openai/gpt-6-luna"
 )
 
 print(f"Name: {result.name}, Age: {result.age}")
@@ -84,7 +100,7 @@ His skills include Python, machine learning, SQL, and data visualization.
 result = extract_with_model(
     model_class=Professional,
     prompt=text,
-    model_name="openai/gpt-4"
+    model_name="openai/gpt-6-luna"
 )
 
 print(f"Skills: {', '.join(result.skills)}")
@@ -96,7 +112,7 @@ Simply change the `model_name` parameter:
 
 ```python
 # OpenAI
-result = extract_and_jsonify(text, fields, model_name="openai/gpt-4")
+result = extract_and_jsonify(text, fields, model_name="openai/gpt-6-luna")
 
 # Anthropic Claude
 result = extract_and_jsonify(text, fields, model_name="anthropic/claude-3-haiku-20240307")
@@ -113,6 +129,6 @@ result = extract_and_jsonify(text, fields, model_name="ollama/llama2")
 
 ## Configuration Tips
 
-- **Model Selection**: Use `gpt-3.5-turbo` for fast/cheap, `gpt-4` for complex tasks, local models for privacy.
+- **Model Selection**: Use `gpt-6-luna` for fast/cheap, `gpt-6.2-astra` for complex tasks, local models for privacy.
 - **Field Definitions**: Use built-in fields when possible. Register custom fields for domain-specific data.
 - **Error Handling**: Always wrap extraction calls in try-catch blocks.

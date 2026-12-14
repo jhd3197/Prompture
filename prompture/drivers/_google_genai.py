@@ -29,7 +29,7 @@ def build_generation_args(
     apply_effort(config, merged, "google", model=model)
     if not driver._get_model_config("google", model)["supports_temperature"]:
         config.pop("temperature", None)
-    if model.removeprefix("models/") == "gemini-4-argon":
+    if model.removeprefix("models/") in {"gemini-4-argon", "gemini-4-carbon"}:
         # Argon ignores these sampling parameters, even when explicitly supplied.
         for key in ("temperature", "top_p", "top_k"):
             config.pop(key, None)

@@ -474,6 +474,11 @@ class ToolLoader:
 # ---------------------------------------------------------------------------
 
 
+def history_state(response: dict[str, Any]) -> dict[str, Any]:
+    """Opaque provider items that accompany the normalized assistant message."""
+    return {key: response[key] for key in ("_google_parts", "_openai_reasoning") if response.get(key) is not None}
+
+
 class ToolContextMixin:
     """The tool-context state and helpers shared by the sync and async conversations."""
 

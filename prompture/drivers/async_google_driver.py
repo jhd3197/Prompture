@@ -37,7 +37,7 @@ class AsyncGoogleDriver(CostMixin, AsyncDriver):
 
     MODEL_PRICING = GoogleDriver.MODEL_PRICING
 
-    def __init__(self, api_key: str | None = None, model: str = "gemini-1.5-pro"):
+    def __init__(self, api_key: str | None = None, model: str = "gemini-4-carbon"):
         if genai is None:
             from ..exceptions import ConfigurationError
 
@@ -76,9 +76,11 @@ class AsyncGoogleDriver(CostMixin, AsyncDriver):
         return 0.0
 
     def _extract_usage_metadata(self, response: Any, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        return extract_usage(
-            response, messages, lambda p, c, **kw: self._calculate_cost("google", self.model, p, c, **kw)
-        )
+        returned = getattr(response, "model_version", None)
+        model = returned if isinstance(returned, str) and returned else self.model
+        meta = extract_usage(response, messages, lambda p, c, **kw: self._calculate_cost("google", model, p, c, **kw))
+        meta.update(requested_model=self.model, returned_model=model)
+        return meta
 
     supports_messages = True
 
@@ -190,11 +192,13 @@ class AsyncGoogleDriver(CostMixin, AsyncDriver):
             )
 
             full_text = ""
+            returned_model = None
             last_usage = None
             stream_parts = []
             async for chunk in response:
                 if getattr(chunk, "usage_metadata", None) is not None:
                     last_usage = chunk.usage_metadata
+                returned_model = getattr(chunk, "model_version", None) or returned_model
                 stream_parts.extend(response_parts(chunk))
                 chunk_text = getattr(chunk, "text", None) or ""
                 if chunk_text:
@@ -203,7 +207,7 @@ class AsyncGoogleDriver(CostMixin, AsyncDriver):
 
             # Gemini reports cumulative usage on response chunks.
             usage_meta = self._extract_usage_metadata(
-                SimpleNamespace(usage_metadata=last_usage, text=full_text), messages
+                SimpleNamespace(usage_metadata=last_usage, text=full_text, model_version=returned_model), messages
             )
 
             yield {

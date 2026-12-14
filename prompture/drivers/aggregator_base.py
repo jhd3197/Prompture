@@ -247,6 +247,8 @@ class AggregatorClient:
                 n=int(pricing.get("n") or max(len(assets), 1)),
                 duration_seconds=float(pricing.get("duration_seconds") or 0.0),
                 resolution=pricing.get("resolution"),
+                reference_count=pricing.get("reference_count", 0),
+                enable_web_search=pricing.get("enable_web_search", False),
             )
         return JobResult(
             handle=handle.with_status(status),
@@ -258,7 +260,7 @@ class AggregatorClient:
 
     # ── Cost (G16 quote) ──
     def _media_cost(
-        self, slug: str, *, n: int = 1, duration_seconds: float = 0.0, resolution: str | None = None
+        self, slug: str, *, n: int = 1, duration_seconds: float = 0.0, resolution: str | None = None, **pricing: Any
     ) -> float:
         from ..infra.media_pricing import estimate_media_cost
 
@@ -267,6 +269,7 @@ class AggregatorClient:
             n=n,
             duration_seconds=duration_seconds,
             resolution=resolution,
+            **pricing,
         )
 
     def _effective_duration(self, slug: str, options: dict[str, Any]) -> float:
@@ -349,7 +352,13 @@ class AggregatorImageDriver(AggregatorClient, ImageGenDriver):
         self, slug: str, request_id: str | None, result: dict[str, Any], options: dict[str, Any]
     ) -> dict[str, Any]:
         images = [image_from_url(u) for u in self.extract_urls(result)]
-        cost = self._media_cost(slug, n=max(len(images), 1))
+        cost = self._media_cost(
+            slug,
+            n=max(len(images), 1),
+            resolution=options.get("resolution"),
+            reference_count=len(options.get("images_list") or []),
+            enable_web_search=options.get("enable_web_search", False),
+        )
         return {
             "images": images,
             "meta": {
@@ -367,7 +376,15 @@ class AggregatorImageDriver(AggregatorClient, ImageGenDriver):
         self, slug: str, request_id: str, submitted: dict[str, Any], options: dict[str, Any]
     ) -> dict[str, Any]:
         handle = self._make_handle(
-            slug, request_id, "image", pricing={"n": int(options.get("n") or 1)}
+            slug,
+            request_id,
+            "image",
+            pricing={
+                "n": int(options.get("n") or 1),
+                "resolution": options.get("resolution"),
+                "reference_count": len(options.get("images_list") or []),
+                "enable_web_search": options.get("enable_web_search", False),
+            },
         )
         return {
             "images": [],
@@ -456,7 +473,9 @@ class AggregatorVideoDriver(AggregatorClient, VideoGenDriver):
 
         if request_id is not None and not options.get("poll", True):
             handle = self._make_handle(
-                slug, request_id, "video",
+                slug,
+                request_id,
+                "video",
                 pricing={"n": 1, "duration_seconds": duration, "resolution": options.get("resolution")},
             )
             return {
@@ -568,7 +587,9 @@ class AggregatorLipsyncDriver(AggregatorClient, LipsyncDriver):
         duration = self._effective_duration(slug, options)
         if request_id is not None and not options.get("poll", True):
             handle = self._make_handle(
-                slug, request_id, "lipsync",
+                slug,
+                request_id,
+                "lipsync",
                 pricing={"n": 1, "duration_seconds": duration},
             )
             return {

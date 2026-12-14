@@ -27,8 +27,10 @@ class OpenAIPlugin(ProviderPlugin):
             stt_async=DriverSpec("async_openai_stt_driver.AsyncOpenAISTTDriver", oai_kw, "whisper-1"),
             tts_sync=DriverSpec("openai_tts_driver.OpenAITTSDriver", oai_kw, "tts-1"),
             tts_async=DriverSpec("async_openai_tts_driver.AsyncOpenAITTSDriver", oai_kw, "tts-1"),
-            img_gen_sync=DriverSpec("openai_img_gen_driver.OpenAIImageGenDriver", oai_kw, "dall-e-3"),
-            img_gen_async=DriverSpec("async_openai_img_gen_driver.AsyncOpenAIImageGenDriver", oai_kw, "dall-e-3"),
+            img_gen_sync=DriverSpec("openai_img_gen_driver.OpenAIImageGenDriver", oai_kw, "gpt-image-2.6-flare"),
+            img_gen_async=DriverSpec(
+                "async_openai_img_gen_driver.AsyncOpenAIImageGenDriver", oai_kw, "gpt-image-2.6-flare"
+            ),
             embedding_sync=DriverSpec(
                 "openai_embedding_driver.OpenAIEmbeddingDriver",
                 oai_kw,

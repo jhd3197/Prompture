@@ -109,19 +109,27 @@ class AsyncGoogleVertexAIDriver(CostMixin, AsyncDriver):
 
     # ── Cost helpers ──────────────────────────────────────────────────
 
-    def _cost_for_tokens(self, prompt_tokens: int, completion_tokens: int, *, cached_tokens: int = 0) -> float:
+    def _cost_for_tokens(
+        self, prompt_tokens: int, completion_tokens: int, *, cached_tokens: int = 0, returned_model: str | None = None
+    ) -> float:
         cost = self._calculate_cost(
-            self._PROVIDER, self.model, prompt_tokens, completion_tokens, cached_tokens=cached_tokens
+            self._PROVIDER, returned_model or self.model, prompt_tokens, completion_tokens, cached_tokens=cached_tokens
         )
         if cost == 0.0:
             upstream = "anthropic" if _is_claude_model(self.model) else "google"
             cost = self._calculate_cost(
-                upstream, self.model, prompt_tokens, completion_tokens, cached_tokens=cached_tokens
+                upstream, returned_model or self.model, prompt_tokens, completion_tokens, cached_tokens=cached_tokens
             )
         return cost
 
     def _extract_gemini_usage(self, response: Any, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        return extract_usage(response, messages, self._cost_for_tokens)
+        returned = getattr(response, "model_version", None)
+        model = returned if isinstance(returned, str) and returned else self.model
+        meta = extract_usage(
+            response, messages, lambda p, c, **kw: self._cost_for_tokens(p, c, returned_model=model, **kw)
+        )
+        meta.update(requested_model=self.model, returned_model=model)
+        return meta
 
     # ── Message helpers ───────────────────────────────────────��───────
 
@@ -304,8 +312,10 @@ class AsyncGoogleVertexAIDriver(CostMixin, AsyncDriver):
             )
             full_text = ""
             last_usage = None
+            served_model = None
             stream_parts = []
             async for chunk in response:
+                served_model = getattr(chunk, "model_version", None) or served_model
                 if getattr(chunk, "usage_metadata", None) is not None:
                     last_usage = chunk.usage_metadata
                 stream_parts.extend(response_parts(chunk))
@@ -315,7 +325,7 @@ class AsyncGoogleVertexAIDriver(CostMixin, AsyncDriver):
                     yield {"type": "delta", "text": chunk_text}
 
             usage_meta = self._extract_gemini_usage(
-                SimpleNamespace(usage_metadata=last_usage, text=full_text), messages
+                SimpleNamespace(usage_metadata=last_usage, text=full_text, model_version=served_model), messages
             )
             yield {
                 "type": "done",

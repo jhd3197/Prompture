@@ -1,4 +1,63 @@
 {
+  "gemini-4-carbon": {
+    "supports_temperature": false,
+    "supports_tool_use": true,
+    "supports_structured_output": true,
+    "supports_vision": true,
+    "is_reasoning": true,
+    "context_window": 1048576,
+    "max_output_tokens": 1048576,
+    "modalities_input": [
+      "text",
+      "image",
+      "audio",
+      "video",
+      "pdf"
+    ],
+    "modalities_output": [
+      "text"
+    ],
+    "api_type": "google",
+    "tokens_param": "max_tokens",
+    "cost": {
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+    "pricing_verified_at": "2026-12-14",
+    "cost_schedule": [
+      {
+        "effective_date": "2027-01-12",
+        "cost": {
+          "input": 4,
+          "output": 20,
+          "cache_read": 0.2,
+          "cache_write": 5.0
+        }
+      }
+    ]
+  },
+  "gemini-nano-banana-3": {
+    "supports_temperature": false,
+    "supports_tool_use": false,
+    "supports_structured_output": false,
+    "supports_vision": true,
+    "is_reasoning": true,
+    "context_window": 131072,
+    "max_output_tokens": 65536,
+    "modalities_input": [
+      "text",
+      "image",
+      "video"
+    ],
+    "modalities_output": [
+      "image",
+      "text"
+    ],
+    "api_type": "google",
+    "tokens_param": "max_tokens"
+  },
   "gemini-4-argon": {
     "supports_temperature": false,
     "supports_tool_use": true,

@@ -70,9 +70,10 @@ class AsyncRunwayImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
         builder.model = self.model
         model, body = builder._build_body(prompt, options)
         headers = self._headers()
+        route = "image_upscale" if model == "nano_banana_3_upscale" else "text_to_image"
 
         async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(f"{self.endpoint}/v1/text_to_image", headers=headers, json=body)
+            resp = await client.post(f"{self.endpoint}/v1/{route}", headers=headers, json=body)
             if resp.status_code >= 400:
                 raise RuntimeError(f"Runway text_to_image failed: {_format_error(resp.status_code, resp)}")
             task = resp.json()

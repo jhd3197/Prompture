@@ -103,7 +103,12 @@ def estimate_media_cost(
         cost += float(per_sec_by_res[resolution]) * duration * n
     elif duration > 0 and "per_second" in rate:
         cost += float(rate["per_second"]) * duration * n
-    if "per_image" in rate:
+    if tiers := rate.get("per_image_by_resolution"):
+        cost += float(tiers[str(resolution or "1K").upper()]) * n
+        cost += float(rate.get("per_search", 0)) * bool(p.get("enable_web_search"))
+        references = p.get("reference_count", len(p.get("images_list") or []))
+        cost += float(rate.get("per_reference", 0)) * references
+    elif "per_image" in rate:
         cost += float(rate["per_image"]) * n
     if characters > 0 and "per_character" in rate:
         cost += float(rate["per_character"]) * characters

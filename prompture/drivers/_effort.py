@@ -31,7 +31,7 @@ def requested_effort(options: dict[str, Any] | None) -> str | None:
 
 def google_thinking_level(effort: str, model: str = "") -> str:
     """Map effort without sending unsupported levels to older Gemini models."""
-    if model.removeprefix("models/") == "gemini-4-argon" and effort == "medium":
+    if model.removeprefix("models/") in {"gemini-4-argon", "gemini-4-carbon"} and effort == "medium":
         return "medium"
     return "low" if effort in ("none", "minimal", "low", "medium") else "high"
 

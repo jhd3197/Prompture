@@ -14,7 +14,7 @@ from .img_gen_base import ImageGenDriver
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_ENDPOINT = "https://api.stability.ai"
+_DEFAULT_ENDPOINT = "https://stability.comfy.org"
 
 
 class StabilityImageGenDriver(ImageCostMixin, ImageGenDriver):
@@ -38,10 +38,14 @@ class StabilityImageGenDriver(ImageCostMixin, ImageGenDriver):
         api_key: str | None = None,
         model: str = "stable-image-core",
         endpoint: str | None = None,
+        comfy_api_key: str | None = None,
     ):
-        self.api_key = api_key or os.getenv("STABILITY_API_KEY")
         self.model = model
         self.endpoint = (endpoint or os.getenv("STABILITY_ENDPOINT") or _DEFAULT_ENDPOINT).rstrip("/")
+        if self.endpoint == _DEFAULT_ENDPOINT:
+            self.api_key = comfy_api_key or os.getenv("COMFY_API_KEY")
+        else:
+            self.api_key = api_key or os.getenv("STABILITY_API_KEY")
 
     def generate_image(self, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
         """Generate an image using Stability AI REST API.
@@ -53,13 +57,16 @@ class StabilityImageGenDriver(ImageCostMixin, ImageGenDriver):
                      ``negative_prompt``, ``seed``.
         """
         if not self.api_key:
-            raise RuntimeError("STABILITY_API_KEY is not configured")
+            raise RuntimeError(
+                "Configure COMFY_API_KEY for Stability image generation, or STABILITY_API_KEY for a custom endpoint"
+            )
 
         model = options.get("model", self.model)
         aspect_ratio = options.get("aspect_ratio", "1:1")
         output_format = options.get("output_format", "png")
 
-        url = f"{self.endpoint}/v2beta/stable-image/generate/core"
+        route = "sd3" if model.startswith("sd3") else "core"
+        url = f"{self.endpoint}/v2beta/stable-image/generate/{route}"
 
         data: dict[str, Any] = {
             "prompt": prompt,
@@ -67,6 +74,8 @@ class StabilityImageGenDriver(ImageCostMixin, ImageGenDriver):
             "output_format": output_format,
         }
 
+        if route == "sd3":
+            data["model"] = model
         negative_prompt = options.get("negative_prompt")
         if negative_prompt:
             data["negative_prompt"] = negative_prompt
@@ -80,7 +89,9 @@ class StabilityImageGenDriver(ImageCostMixin, ImageGenDriver):
             "Accept": "image/*",
         }
 
-        resp = httpx.post(url, data=data, headers=headers, timeout=120.0)
+        resp = httpx.post(
+            url, files={key: (None, str(value)) for key, value in data.items()}, headers=headers, timeout=120.0
+        )
 
         if resp.status_code != 200:
             raise RuntimeError(f"Stability API error {resp.status_code}: {resp.text}")
