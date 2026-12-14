@@ -850,8 +850,8 @@ class UsageTracker:
                     result.total_tokens += row["tokens"] or 0
                     result.total_cost += row["cost"] or 0.0
                     result.total_elapsed_ms += row["elapsed"] or 0.0
-                    for field, key in ((result.models, row["model_name"]), (result.providers, row["provider"])):
-                        field[key] = field.get(key, 0.0) + (row["cost"] or 0.0)
+                    for totals, key in ((result.models, row["model_name"]), (result.providers, row["provider"])):
+                        totals[key] = totals.get(key, 0.0) + (row["cost"] or 0.0)
             finally:
                 conn.close()
         except Exception:
