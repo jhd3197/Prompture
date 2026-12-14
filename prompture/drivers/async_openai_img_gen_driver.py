@@ -147,9 +147,9 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
                 revised_prompt = batch_revised
 
             if model.startswith("gpt-image-2.6-"):
-                part_cost = _gpt_image_cost(resp)
-                usage_complete = usage_complete and part_cost is not None
-                usage_cost += part_cost or 0.0
+                part_cost, complete = _gpt_image_cost(resp)
+                usage_complete = usage_complete and complete
+                usage_cost += part_cost
             remaining -= batch_n
 
         cost = (
@@ -184,11 +184,10 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
         resp = await self.client.images.edit(**kwargs)
         images, revised = await self._collect_images(resp.data, _image_mime(resp, options))
         model, size = kwargs["model"], kwargs["size"]
-        cost = (
-            _gpt_image_cost(resp)
-            if model.startswith("gpt-image-2.6-")
-            else self._calculate_image_cost("openai", model, size=size, n=len(images))
-        )
+        if model.startswith("gpt-image-2.6-"):
+            cost, complete = _gpt_image_cost(resp)
+        else:
+            cost, complete = self._calculate_image_cost("openai", model, size=size, n=len(images)), True
         return {
             "images": images,
             "meta": {
@@ -197,7 +196,7 @@ class AsyncOpenAIImageGenDriver(ImageCostMixin, AsyncImageGenDriver):
                 "revised_prompt": revised,
                 "model_name": f"openai/{model}",
                 "cost": round(cost or 0, 6),
-                "cost_status": "estimated" if cost is not None else "unknown",
+                "cost_status": "estimated" if complete else "partial",
                 "raw_response": {},
             },
         }

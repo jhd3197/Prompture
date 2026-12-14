@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
@@ -116,7 +116,7 @@ class TestDriverMigrations:
         assert req["text"] == {"verbosity": "low", "format": {"type": "json_object"}}
         assert req["input"][0]["role"] == "developer"
         assert req["instructions"] == "Use UTC"
-        assert req["tools"] == [{"type": "video_read"}]
+        assert req["tools"] == [{"type": "video_read", "execution": "server"}]
 
     @pytest.mark.parametrize(
         "options",
@@ -252,3 +252,53 @@ def test_provider_only_vertex_factory_selects_global(monkeypatch):
     driver = get_img_gen_driver_for_model("vertex_ai")
     assert driver.model == _nano_banana.MODEL
     assert driver.location == "global"
+
+
+def test_native_audio_and_hosted_video_request():
+    from prompture.media.audio import AudioContent
+
+    content = [
+        {"type": "audio", "source": AudioContent(data="YWJj", media_type="audio/wav")},
+        {"type": "input_video_reference", "execution": "server", "file_id": "file_video"},
+    ]
+    out = build_request(NS(model="gpt-6.3-astra"), [{"role": "user", "content": content}], {}, [{"type": "video_read"}])
+    assert out["input"][0]["content"] == [
+        {"type": "input_audio", "audio_url": "data:audio/wav;base64,YWJj"},
+        content[1],
+    ]
+    assert out["tools"] == [{"type": "video_read", "execution": "server"}]
+
+
+def test_argon_bills_model_returned_by_provider():
+    from prompture.drivers.google_driver import GoogleDriver
+
+    driver = object.__new__(GoogleDriver)
+    driver.model = "gemini-4-argon"
+    driver._calculate_cost = Mock(return_value=0.123)
+    result = driver._extract_usage_metadata(NS(model_version="gemini-4-carbon", text="answer"), [])
+    assert result["requested_model"] == "gemini-4-argon"
+    assert result["returned_model"] == "gemini-4-carbon"
+    assert driver._calculate_cost.call_args.args[:2] == ("google", "gemini-4-carbon")
+
+
+def test_fal_edit_uses_base_queue_and_reported_cost(monkeypatch):
+    from prompture.drivers import fal_img_gen_driver as fal
+
+    client = Mock()
+    context = MagicMock()
+    context.__enter__.return_value = client
+    monkeypatch.setattr(fal.httpx, "Client", lambda **kw: context)
+    client.post.return_value = NS(status_code=200, json=lambda: {"request_id": "abc"})
+    client.get.side_effect = [
+        NS(status_code=200, json=lambda: {"status": "COMPLETED"}),
+        NS(
+            status_code=200,
+            json=lambda: {"images": [{"url": "https://assets.example/edited.png"}], "usage": {"cost": 0.042}},
+        ),
+    ]
+    driver = fal.FalImageGenDriver(api_key="test", model="google/nano-banana-3")
+    out = driver.edit_image(b"reference", "change color", {})
+    assert client.post.call_args.args[0].endswith("/google/nano-banana-3/edit")
+    assert client.post.call_args.kwargs["json"]["image_urls"][0].startswith("data:image/png;base64,")
+    assert client.get.call_args_list[0].args[0].endswith("/google/nano-banana-3/requests/abc/status")
+    assert out["meta"]["cost"] == 0.042

@@ -93,6 +93,9 @@ def build_request(
         request["input"][0]["role"] = "developer"
     if tools:
         request["tools"] = responses_tools(tools)
+        for tool in request["tools"]:
+            if tool.get("type") == "video_read":
+                tool.setdefault("execution", "server")
     if "text" in options:
         request["text"] = dict(options["text"])
     if options.get("json_mode"):

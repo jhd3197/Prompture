@@ -96,7 +96,9 @@ def result(response: Any, provider: str, options: dict[str, Any]) -> dict[str, A
             captions.append(part.text)
     if not images:
         raise ValueError("Gemini returned no output image (blocked or text-only response)")
-    size = options.get("image_size") or (options.get("size") if ":" not in options.get("size", "") else None) or "1K"
+    size = options.get("image_size") or options.get("size") or "1K"
+    if ":" in size:
+        size = "1K"
     usage = getattr(response, "usage_metadata", None)
     prompt = getattr(usage, "prompt_token_count", 0) or 0
     generated = getattr(usage, "candidates_token_count", 0) or 0
@@ -117,6 +119,7 @@ def result(response: Any, provider: str, options: dict[str, Any]) -> dict[str, A
             "text": "\n".join(captions),
             "prompt_tokens": prompt,
             "completion_tokens": generated + thinking,
+            "total_tokens": prompt + generated + thinking,
             "cost": round(cost, 6),
             "cost_estimated": not bool(image_tokens) or bool(options.get("tools")),
             "raw_response": {},

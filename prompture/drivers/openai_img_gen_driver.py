@@ -42,12 +42,12 @@ def _image_mime(response: Any, options: dict[str, Any]) -> str:
     return "image/svg+xml" if fmt == "svg" else f"image/{fmt}"
 
 
-def _gpt_image_cost(response: Any) -> float | None:
+def _gpt_image_cost(response: Any) -> tuple[float, bool]:
     """Standard GPT Image 2.6 text/image input and image output USD."""
     usage = getattr(response, "usage", None)
     details = getattr(usage, "input_tokens_details", None)
     if details is None or not isinstance(getattr(usage, "output_tokens", None), int):
-        return None
+        return 0.0, False
     total = (details.text_tokens * 5 + details.image_tokens * 8 + usage.output_tokens * 30) / 1_000_000
     svg = getattr(response, "svg_usage", None)
     if svg is not None and isinstance(svg.model, str):
@@ -55,9 +55,9 @@ def _gpt_image_cost(response: Any) -> float | None:
 
         rates = get_model_rates("openai", svg.model)
         if not rates:
-            return None
+            return total, False
         total += (svg.input_tokens * rates["input"] + svg.output_tokens * rates["output"]) / 1_000_000
-    return total
+    return total, True
 
 
 def _edit_request(
@@ -295,9 +295,9 @@ class OpenAIImageGenDriver(ImageCostMixin, ImageGenDriver):
                 revised_prompt = batch_revised
 
             if model.startswith("gpt-image-2.6-"):
-                part_cost = _gpt_image_cost(resp)
-                usage_complete = usage_complete and part_cost is not None
-                usage_cost += part_cost or 0.0
+                part_cost, complete = _gpt_image_cost(resp)
+                usage_complete = usage_complete and complete
+                usage_cost += part_cost
             remaining -= batch_n
 
         cost = (
@@ -372,7 +372,7 @@ class OpenAIImageGenDriver(ImageCostMixin, ImageGenDriver):
         resp = self.client.images.edit(**kwargs)
         if model.startswith("gpt-image-2.6-"):
             images, revised = self._collect_images(resp.data, _image_mime(resp, options))
-            cost = _gpt_image_cost(resp)
+            cost, complete = _gpt_image_cost(resp)
             return {
                 "images": images,
                 "meta": {
@@ -381,7 +381,7 @@ class OpenAIImageGenDriver(ImageCostMixin, ImageGenDriver):
                     "revised_prompt": revised,
                     "model_name": f"openai/{model}",
                     "cost": round(cost or 0, 6),
-                    "cost_status": "estimated" if cost is not None else "unknown",
+                    "cost_status": "estimated" if complete else "partial",
                     "raw_response": {},
                 },
             }
