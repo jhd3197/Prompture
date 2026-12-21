@@ -12,7 +12,7 @@ from typing import Any
 import requests
 
 from ..infra.cost_mixin import CostMixin, prepare_strict_schema
-from ._effort import apply_effort
+from ._effort import apply_effort, gpt_temperature_allowed
 from ._openai_chat import OpenAIChatTools, OpenAIChatToolStream, get_chat_profile
 from .base import Driver
 
@@ -116,7 +116,7 @@ class OpenRouterDriver(OpenAIChatTools, OpenAIChatToolStream, CostMixin, Driver)
         apply_effort(data, opts, "openrouter")
 
         # Only include temperature if model supports it
-        if supports_temperature and "temperature" in opts:
+        if supports_temperature and "temperature" in opts and gpt_temperature_allowed(model, data):
             data["temperature"] = opts["temperature"]
 
         # Native JSON mode support
@@ -231,7 +231,7 @@ class OpenRouterDriver(OpenAIChatTools, OpenAIChatToolStream, CostMixin, Driver)
         data[tokens_param] = opts.get("max_tokens", 512)
         apply_effort(data, opts, "openrouter")
 
-        if supports_temperature and "temperature" in opts:
+        if supports_temperature and "temperature" in opts and gpt_temperature_allowed(model, data):
             data["temperature"] = opts["temperature"]
 
         response = requests.post(

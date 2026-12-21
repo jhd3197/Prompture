@@ -9,7 +9,7 @@ import contextlib
 import json
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -352,9 +352,13 @@ class ModelCapabilities:
 _RATES_DIR = Path(__file__).resolve().parent / "rates"
 
 
-def _load_capabilities() -> dict[tuple[str, str], "ModelCapabilities"]:
-    """Load all ``*.json`` files from the rates directory and build the capabilities KB."""
-    kb: dict[tuple[str, str], ModelCapabilities] = {}
+_ModelKey = tuple[str, str]
+
+
+def _load_capabilities() -> tuple[dict[_ModelKey, ModelCapabilities], dict[_ModelKey, tuple[str, ...]]]:
+    """Keep resolution policy separate from the capabilities serialized by discovery."""
+    kb: dict[_ModelKey, ModelCapabilities] = {}
+    prefer_local: dict[_ModelKey, tuple[str, ...]] = {}
     for json_file in sorted(_RATES_DIR.glob("*.json")):
         provider = json_file.stem
         raw: dict[str, dict[str, Any]] = json.loads(json_file.read_text(encoding="utf-8"))
@@ -372,26 +376,39 @@ def _load_capabilities() -> dict[tuple[str, str], "ModelCapabilities"]:
                 api_type=entry.get("api_type"),
                 tokens_param=entry.get("tokens_param"),
             )
-    return kb
+            # Only pin documented exceptions to the live feed. See docs/model-capability-audit.md.
+            if entry.get("prefer_local"):
+                prefer_local[(provider, model_id)] = tuple(entry["prefer_local"])
+    return kb, prefer_local
 
 
-_CAPABILITIES_KB = _load_capabilities()
+_CAPABILITIES_KB, _PREFER_LOCAL = _load_capabilities()
 
 
-def _lookup_kb(provider: str, model_id: str) -> ModelCapabilities | None:
+def _kb_providers(provider: str) -> tuple[str, ...]:
+    """Prefer the local filename (bedrock, google_vertexai) over the models.dev namespace."""
+    from ..drivers.provider_descriptors import PROVIDER_DESCRIPTOR_MAP
+
+    descriptor = PROVIDER_DESCRIPTOR_MAP.get(provider)
+    name = descriptor.alias_for if descriptor and descriptor.alias_for else provider
+    upstream = PROVIDER_MAP.get(name, name)
+    return (name,) if name == upstream else (name, upstream)
+
+
+def _lookup_kb(provider: str, model_id: str) -> tuple[ModelCapabilities | None, tuple[str, ...]]:
     """Look up model in hardcoded capabilities knowledge base.
 
     Tries exact match first, then falls back to stripping date suffixes
     (e.g. ``claude-sonnet-4-20250514`` → ``claude-sonnet-4``).
     """
-    api_provider = PROVIDER_MAP.get(provider, provider)
-    caps = _CAPABILITIES_KB.get((api_provider, model_id))
-    if caps is not None:
-        return caps
-    base = _strip_to_base_model(model_id)
-    if base is not None:
-        return _CAPABILITIES_KB.get((api_provider, base))
-    return None
+    providers = _kb_providers(provider)
+    for name in (model_id, _strip_to_base_model(model_id)):
+        if name is not None:
+            for source in providers:
+                key = (source, name)
+                if key in _CAPABILITIES_KB:
+                    return _CAPABILITIES_KB[key], _PREFER_LOCAL.get(key, ())
+    return None, ()
 
 
 def _parse_capabilities_from_entry(entry: dict[str, Any]) -> ModelCapabilities:
@@ -459,37 +476,28 @@ def _parse_capabilities_from_entry(entry: dict[str, Any]) -> ModelCapabilities:
 def get_model_capabilities(provider: str, model_id: str) -> ModelCapabilities | None:
     """Return capability metadata for a model, or ``None`` if unavailable.
 
-    Resolution order:
-
-    1. **models.dev** — live/cached API data (richest source).
-    2. **api_type overlay** — if the KB has a matching entry, its ``api_type``
-       is overlaid onto the models.dev result (models.dev doesn't track this).
-    3. **KB fallback** — if models.dev has no data, return the hardcoded KB
-       entry directly.
-    4. ``None`` — truly unknown model.
+    Live data wins except for driver parameters and documented per-field
+    exceptions. A partial live record can still use bundled limits and flags.
     """
-    kb_entry = _lookup_kb(provider, model_id)
-
+    kb_entry, prefer_local = _lookup_kb(provider, model_id)
     entry = _lookup_model(provider, model_id)
-    if entry is not None:
-        caps = _parse_capabilities_from_entry(entry)
-        # Overlay fields from KB that models.dev doesn't provide or may get wrong
-        if kb_entry is not None:
-            from dataclasses import replace
+    if entry is None:
+        return kb_entry
 
-            overrides: dict[str, Any] = {}
-            if kb_entry.api_type is not None:
-                overrides["api_type"] = kb_entry.api_type
-            if kb_entry.tokens_param is not None:
-                overrides["tokens_param"] = kb_entry.tokens_param
-            if kb_entry.supports_temperature is not None:
-                overrides["supports_temperature"] = kb_entry.supports_temperature
-            if overrides:
-                caps = replace(caps, **overrides)
+    caps = _parse_capabilities_from_entry(entry)
+    if kb_entry is None:
         return caps
 
-    # models.dev unavailable — fall back to KB
-    return kb_entry
+    overrides: dict[str, Any] = {}
+    for key in ("api_type", "tokens_param", "supports_temperature"):
+        value = getattr(kb_entry, key)
+        if value is not None:
+            overrides[key] = value
+    for key in ("context_window", "max_output_tokens", "supports_tool_use", "is_reasoning"):
+        value = getattr(kb_entry, key)
+        if value is not None and (key in prefer_local or getattr(caps, key) is None):
+            overrides[key] = value
+    return replace(caps, **overrides)
 
 
 def get_kb_models_for_provider(provider: str) -> list[str]:
@@ -497,8 +505,8 @@ def get_kb_models_for_provider(provider: str) -> list[str]:
 
     Used by discovery as a static fallback when no API list_models() is available.
     """
-    api_provider = PROVIDER_MAP.get(provider, provider)
-    return [model_id for (p, model_id) in _CAPABILITIES_KB if p == api_provider]
+    providers = _kb_providers(provider)
+    return list(dict.fromkeys(model_id for p, model_id in _CAPABILITIES_KB if p in providers))
 
 
 # ── Model Lifecycle / Deprecation ──────────────────────────────────────────

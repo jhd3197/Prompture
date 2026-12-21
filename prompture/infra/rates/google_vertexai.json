@@ -17,6 +17,7 @@
     "modalities_output": [
       "text"
     ],
+    "prefer_local": ["max_output_tokens"],
     "api_type": "google",
     "tokens_param": "max_tokens",
     "cost": {
@@ -54,9 +55,10 @@
     "supports_vision": true,
     "is_reasoning": true,
     "context_window": 1048576,
-    "max_output_tokens": 65536,
+    "max_output_tokens": 1048576,
     "modalities_input": ["text", "image", "audio", "video", "pdf"],
     "modalities_output": ["text"],
+    "prefer_local": ["max_output_tokens"],
     "api_type": "google",
     "tokens_param": "max_tokens",
     "cost": {"input": 2.0, "output": 10.0, "cache_read": 0.10},
@@ -75,7 +77,7 @@
     "supports_structured_output": true,
     "supports_vision": true,
     "is_reasoning": true,
-    "context_window": 1000000,
+    "context_window": 1048576,
     "max_output_tokens": 65536,
     "modalities_input": ["text", "image", "audio", "video"],
     "modalities_output": ["text"],
@@ -88,7 +90,7 @@
     "supports_structured_output": true,
     "supports_vision": true,
     "is_reasoning": true,
-    "context_window": 1000000,
+    "context_window": 1048576,
     "max_output_tokens": 65536,
     "modalities_input": ["text", "image", "audio", "video"],
     "modalities_output": ["text"],

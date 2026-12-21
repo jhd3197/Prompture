@@ -306,5 +306,5 @@ class TestArgonPricing:
         assert caps.supports_tool_use and caps.supports_structured_output and caps.supports_vision
         assert not caps.supports_temperature
         assert caps.context_window == 1048576
-        assert caps.max_output_tokens == 65536
+        assert caps.max_output_tokens == 1048576  # Long decode ceiling, including continuations.
         assert "gemini-4-argon" in model_rates.get_kb_models_for_provider(provider)

@@ -1,6 +1,6 @@
 {
   "kimi-k2.6": {
-    "supports_temperature": true,
+    "supports_temperature": false,
     "supports_tool_use": true,
     "supports_structured_output": true,
     "supports_vision": true,

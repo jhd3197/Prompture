@@ -23,7 +23,7 @@ except ImportError:
 from ..infra.cost_mixin import CostMixin, prepare_strict_schema
 from ..infra.rate_limits import add_rate_limits, attach_rate_limit_hook, capture_rate_limits
 from ._anthropic_wire import build_tool_request, parse_message, to_anthropic_messages, tool_result
-from ._effort import apply_effort
+from ._effort import apply_effort, gpt_temperature_allowed
 from ._openai_chat import AsyncOpenAISDKChatTools, ChatRoute, get_chat_profile
 from .async_base import AsyncDriver
 from .azure_config import classify_backend, resolve_config
@@ -175,7 +175,7 @@ class AsyncAzureDriver(AsyncOpenAISDKChatTools, CostMixin, AsyncDriver):
         kwargs[tokens_param] = opts.get("max_tokens", 512)
         apply_effort(kwargs, opts, "openai")
 
-        if supports_temperature and "temperature" in opts:
+        if supports_temperature and "temperature" in opts and gpt_temperature_allowed(model, kwargs):
             kwargs["temperature"] = opts["temperature"]
 
         if options.get("json_mode"):
