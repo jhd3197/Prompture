@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 logger = logging.getLogger("prompture.capabilities")
@@ -92,6 +92,18 @@ def clear_overrides() -> None:
         _user_overrides.clear()
 
 
+def _apply_model_limits(model_str: str, caps: ProviderCapabilities) -> ProviderCapabilities:
+    """A driver may support client tools only on a subset of its models."""
+    if caps.tool_use and "/" in model_str:
+        from .model_rates import _lookup_kb
+
+        provider, model = model_str.split("/", 1)
+        entry, prefer_local = _lookup_kb(provider, model)
+        if entry and "supports_tool_use" in prefer_local and entry.supports_tool_use is False:
+            return replace(caps, tool_use=False)
+    return caps
+
+
 def get_capabilities(
     model_str: str,
     *,
@@ -101,7 +113,7 @@ def get_capabilities(
 
     Resolution order (first match wins at each field level):
     1. User overrides (exact model match, then provider match).
-    2. Live driver instance flags (when *driver* is provided) — the
+    2. Live driver instance flags subject to model-specific limits (when *driver* is provided) — the
        instance is the source of truth and distinguishes sync vs async
        drivers, which the descriptor-derived registries cannot.
     3. Model-level registry.
@@ -130,7 +142,7 @@ def get_capabilities(
     # cached: caching would re-introduce the shadowing bug for the next
     # caller using a different driver instance.
     if driver is not None:
-        return _caps_from_driver(driver)
+        return _apply_model_limits(model_str, _caps_from_driver(driver))
 
     with _lock:
         # 3. Model-level registry
@@ -139,7 +151,7 @@ def get_capabilities(
 
         # 4. Provider-level registry
         if provider in _provider_caps:
-            return _provider_caps[provider]
+            return _apply_model_limits(model_str, _provider_caps[provider])
 
     # 5. models.dev metadata
     if "/" in model_str:

@@ -10,7 +10,7 @@ from typing import Any
 
 from ..infra.cost_mixin import prepare_strict_schema
 from ..infra.rate_limits import LimitSnapshot, add_rate_limits, capture_rate_limits, limits_from_response
-from ._effort import requested_effort
+from ._effort import gpt_temperature_allowed, requested_effort
 from ._usage_reporting import as_dict, text_value, usage_meta, value
 from .base import _normalize_stop_reason, _tool_call_dict
 
@@ -155,7 +155,11 @@ def build_request(
     ):
         if key in options:
             request[key] = options[key]
-    if "temperature" in options and driver._get_model_config("openai", model)["supports_temperature"]:
+    if (
+        "temperature" in options
+        and gpt_temperature_allowed(model, request)
+        and driver._get_model_config("openai", model)["supports_temperature"]
+    ):
         request["temperature"] = options["temperature"]
     if "tool_choice" in options:
         choice = options["tool_choice"]

@@ -269,7 +269,7 @@ def build_chat_request(
     The buffered and streamed paths, sync and async, all come through here;
     ``stream`` only adds the streaming flags.
     """
-    from ._effort import apply_effort
+    from ._effort import apply_effort, gpt_temperature_allowed
     from ._openai_compat import merge_extra_body
 
     # Images first: nothing else may run on messages a transport cannot send.
@@ -294,7 +294,11 @@ def build_chat_request(
     if profile.effort_style:
         apply_effort(payload, opts, profile.effort_style)
 
-    if config["supports_temperature"] and opts.get("temperature") is not None:
+    if (
+        config["supports_temperature"]
+        and opts.get("temperature") is not None
+        and gpt_temperature_allowed(cost_model, payload)
+    ):
         temperature = opts["temperature"]
         if profile.temperature_range is not None:
             low, high = profile.temperature_range
