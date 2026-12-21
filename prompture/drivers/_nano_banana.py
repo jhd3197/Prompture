@@ -6,11 +6,12 @@ import io
 from collections.abc import Sequence
 from typing import Any
 
+from ..infra.media_pricing import estimate_media_cost
 from ..media.image import _guess_media_type_from_bytes, image_from_bytes
 from .img_gen_base import edit_images_list
 
 MODEL = "gemini-nano-banana-3"
-IMAGE_USD = {"1K": 0.0336, "2K": 0.0504, "4K": 0.113, "8K": 0.3402}
+IMAGE_SIZES = ("1K", "2K", "4K", "8K")
 
 
 def binary_mask(mask: bytes, base_image: bytes) -> bytes:
@@ -40,7 +41,7 @@ def request(
         else:
             config.setdefault("image_size", size)
     image_size = config.get("image_size", "1K")
-    if image_size not in IMAGE_USD:
+    if image_size not in IMAGE_SIZES:
         dimensions = str(image_size).split("x")
         if len(dimensions) != 2 or not all(v.isdecimal() for v in dimensions) or "aspect_ratio" in config:
             raise ValueError("Use 1K/2K/4K/8K or custom pixel dimensions without an aspect ratio")
@@ -108,7 +109,9 @@ def result(response: Any, provider: str, options: dict[str, Any]) -> dict[str, A
     if image_tokens:
         cost = (prompt * 1.5 + (max(0, generated - image_tokens) + thinking) * 7.5 + image_tokens * 30) / 1_000_000
     else:
-        cost = (IMAGE_USD.get(size, 0) if len(images) == 1 else 0) + (prompt * 1.5 + thinking * 7.5) / 1_000_000
+        cost = (estimate_media_cost(f"google/{MODEL}", resolution=size) if len(images) == 1 else 0) + (
+            prompt * 1.5 + thinking * 7.5
+        ) / 1_000_000
     return {
         "images": images,
         "meta": {

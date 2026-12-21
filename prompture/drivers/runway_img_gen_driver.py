@@ -327,17 +327,20 @@ class RunwayImageGenDriver(ImageCostMixin, ImageGenDriver):
             n=max(len(images), 1),
         )
 
-        if model == "nano_banana_3_layers":
-            cost = 0.24
-        elif model == "nano_banana_3_upscale":
-            cost = {"2k": 0.06, "4k": 0.12, "8k": 0.35}[body["resolution"]]
-        elif model == "nano_banana_3":
-            w, h = map(int, ratio.split(":"))
-            pixels = w * h
-            per_image = (
-                0.04 if pixels < 2_000_000 else 0.06 if pixels < 8_000_000 else 0.12 if pixels < 32_000_000 else 0.35
+        if model.startswith("nano_banana_3"):
+            from ..infra.media_pricing import estimate_media_cost
+
+            cost = (
+                estimate_media_cost(
+                    f"runway/{model}",
+                    ratio=ratio,
+                    resolution=body.get("resolution"),
+                    output_format=body.get("outputFormat"),
+                    n=len(images) if model == "nano_banana_3" else 1,
+                )
+                if images
+                else 0.0
             )
-            cost = (0.24 if mime == "image/svg+xml" else per_image) * len(images)
 
         return {
             "images": images,

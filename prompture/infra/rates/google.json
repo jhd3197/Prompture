@@ -168,7 +168,13 @@
       "input": 1.25,
       "output": 10.00,
       "cache_read": 0.125
-    }
+    },
+    "cost_schedule": [
+      {"effective_date": "2026-12-01", "cost": {"input": 0.75, "output": 3.75, "cache_read": 0.075}},
+      {"effective_date": "2027-01-01", "cost": {"input": 1.50, "output": 7.50, "cache_read": 0.15}}
+    ],
+    "pricing_source": "https://aistudio.google.com/docs/pricing#gemini-3.8-flash",
+    "pricing_verified_at": "2026-12-21"
   },
   "gemini-2.5-flash": {
     "supports_temperature": true,

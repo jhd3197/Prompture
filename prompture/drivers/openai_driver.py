@@ -533,10 +533,14 @@ class OpenAIDriver(CostMixin, Driver):
 
     def retrieve_response(self, response_id: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         """Resume a background Responses job by its provider-issued ID."""
-        from ._openai_responses import result_from_response
+        from time import perf_counter
+
+        from ._openai_responses import retrieved_result
+
+        start = perf_counter()
 
         response = self.client.responses.retrieve(response_id)
-        return result_from_response(self, response, response.model, options or {})
+        return retrieved_result(self, response_id, response, options or {}, (perf_counter() - start) * 1000)
 
     def cancel_response(self, response_id: str) -> dict[str, Any]:
         """Cancel an in-progress background response and return its status."""

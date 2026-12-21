@@ -13,9 +13,11 @@
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.3",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4.20-0309-reasoning": {
     "supports_temperature": true,
@@ -31,9 +33,11 @@
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.20-reasoning",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4.20-0309-non-reasoning": {
     "supports_temperature": true,
@@ -49,9 +53,11 @@
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.20-non-reasoning",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4.20-multi-agent-0309": {
     "supports_temperature": true,
@@ -67,9 +73,11 @@
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.20-multi-agent",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4-1-fast-reasoning": {
     "supports_temperature": true,
