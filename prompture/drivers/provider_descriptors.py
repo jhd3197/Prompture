@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 
 @dataclass(frozen=True)
@@ -148,6 +148,11 @@ def _make_factory(spec: DriverSpec) -> Callable[[str | None], object]:
 
 
 # ── Lazy plugin-backed descriptor registry ────────────────────────────────
+
+if TYPE_CHECKING:
+    # These exports are resolved lazily by module __getattr__ at runtime.
+    PROVIDER_DESCRIPTORS: list[ProviderDescriptor]
+    PROVIDER_DESCRIPTOR_MAP: dict[str, ProviderDescriptor]
 
 _PROVIDER_DESCRIPTORS_CACHE: list[ProviderDescriptor] | None = None
 _PROVIDER_DESCRIPTOR_MAP_CACHE: dict[str, ProviderDescriptor] | None = None
