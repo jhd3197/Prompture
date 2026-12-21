@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
@@ -129,8 +130,22 @@ def _prepare_google_vision_messages(messages: list[dict[str, Any]]) -> list[dict
     return out
 
 
+def _ollama_tool_call(call: Any) -> Any:
+    """Restore Ollama's argument object when replaying OpenAI-style history."""
+    function = call.get("function") if isinstance(call, dict) else None
+    if not isinstance(function, dict) or not isinstance(function.get("arguments"), str):
+        return call
+    try:
+        arguments = json.loads(function["arguments"])
+    except (ValueError, RecursionError):
+        arguments = {}
+    if not isinstance(arguments, dict):
+        arguments = {}
+    return {**call, "function": {**function, "arguments": arguments}}
+
+
 def _prepare_ollama_vision_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Convert universal image blocks to Ollama format.
+    """Adapt images and prior assistant tool calls for Ollama chat requests.
 
     Ollama expects images as a separate field::
 
@@ -138,6 +153,9 @@ def _prepare_ollama_vision_messages(messages: list[dict[str, Any]]) -> list[dict
     """
     out: list[dict[str, Any]] = []
     for msg in messages:
+        calls = msg.get("tool_calls")
+        if msg.get("role") == "assistant" and isinstance(calls, list):
+            msg = {**msg, "tool_calls": [_ollama_tool_call(call) for call in calls]}
         content = msg.get("content")
         if not isinstance(content, list):
             out.append(msg)
