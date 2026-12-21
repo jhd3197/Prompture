@@ -191,13 +191,16 @@ def _rows_on_disk(db) -> int:
 
 
 def test_partial_buffer_is_flushed_after_the_interval(tmp_path):
-    import time
-
     db = tmp_path / "u.db"
     tracker = UsageTracker(db_path=db, flush_threshold=100, flush_interval=0.2)
     tracker.record(_event())
     assert _rows_on_disk(db) == 0
-    time.sleep(0.6)
+    # Wait for the scheduled write, including SQLite initialization on slow runners.
+    # Calling tracker.flush() here would hide a broken timer.
+    timer = tracker._flush_timer
+    assert timer is not None
+    timer.join(timeout=5)
+    assert not timer.is_alive()
     assert _rows_on_disk(db) == 1
 
 

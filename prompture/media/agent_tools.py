@@ -20,9 +20,12 @@ Usage::
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from ..agents.tools_schema import ToolDefinition, ToolRegistry, tool_from_function
+from ..capabilities.http import safe_get
+from .hosting import host_media
 
 __all__ = [
     "edit_image",
@@ -40,10 +43,15 @@ __all__ = [
 
 def _payload(response: dict[str, Any], key: str) -> dict[str, Any]:
     items = response.get(key, []) or []
-    urls = [getattr(c, "url", None) for c in items]
+    urls = []
+    for item in items:
+        if url := getattr(item, "url", None):
+            urls.append(url)
+        elif key == "images" and getattr(item, "data", None):
+            urls.append(host_media(base64.b64decode(item.data), media_type=item.media_type))
     meta = response.get("meta", {})
     return {
-        "urls": [u for u in urls if u],
+        "urls": urls,
         "model": meta.get("model_name"),
         "cost": meta.get("cost"),
         "request_id": meta.get("request_id"),
@@ -52,8 +60,33 @@ def _payload(response: dict[str, Any], key: str) -> dict[str, Any]:
     }
 
 
+def _image_options(model: str, aspect_ratio: str, n: int) -> dict[str, Any]:
+    from ..infra.discovery import get_image_model_controls
+
+    if n < 1:
+        raise ValueError("n must be positive")
+    provider, _, model_id = model.lower().partition("/")
+    if provider in {"runway", "openai"}:
+        controls = get_image_model_controls(model.lower())
+        if n > controls["max_n"] or (provider == "runway" and model_id != "nano_banana_3" and n != 1):
+            raise ValueError(f"Unsupported output count for {model}")
+        sizes = {item["ratio"]: item["value"] for item in controls["sizes"]}
+        if provider == "openai" and model_id.startswith("gpt-image"):
+            sizes = {"1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536"}
+        size = sizes.get(aspect_ratio)
+        if not size:
+            raise ValueError(f"Unsupported aspect ratio for {model}. Choose from {sorted(sizes)}")
+        return {controls["size_param"]: size, "n": n}
+    count_key = (
+        "n"
+        if provider in {"google", "gemini", "vertex_ai", "google_vertexai", "vertex", "vertexai", "kling", "grok"}
+        else "num_images"
+    )
+    return {"aspect_ratio": aspect_ratio, count_key: n}
+
+
 def generate_image(model: str, prompt: str, aspect_ratio: str = "1:1", n: int = 1) -> dict[str, Any]:
-    """Generate image(s) from a text prompt and return their hosted URLs.
+    """Generate image(s) from a text prompt and return URLs (local file URLs for inline results by default).
 
     Args:
         model: A ``provider/model`` string, e.g. ``"muapi/nano-banana-pro"`` or ``"openai/dall-e-3"``.
@@ -67,7 +100,7 @@ def generate_image(model: str, prompt: str, aspect_ratio: str = "1:1", n: int = 
     from ..drivers.img_gen_registry import get_img_gen_driver_for_model
 
     drv = get_img_gen_driver_for_model(model)
-    res = drv.generate_image(prompt, {"aspect_ratio": aspect_ratio, "num_images": n})
+    res = drv.generate_image(prompt, _image_options(model, aspect_ratio, n))
     return _payload(res, "images")
 
 
@@ -85,7 +118,17 @@ def edit_image(model: str, image_url: str, prompt: str) -> dict[str, Any]:
     from ..drivers.img_gen_registry import get_img_gen_driver_for_model
 
     drv = get_img_gen_driver_for_model(model)
-    res = drv.edit_image(b"", prompt, {"image_url": image_url})
+    provider, _, model_id = model.lower().partition("/")
+    if provider == "muapi" and model_id not in {"nano-banana-3", "nano-banana-3-edit"}:
+        # URL-native aggregator endpoints fetch the image themselves.
+        res = drv.edit_image(b"", prompt, {"image_url": image_url})
+    elif provider == "runway" and model_id == "nano_banana_3":
+        res = drv.generate_image(prompt, {"reference_images": [{"uri": image_url}]})
+    else:
+        source = safe_get(image_url, max_bytes=20 * 1024 * 1024, allow_private=False)
+        if not source.content or not source.content_type.startswith("image/"):
+            raise ValueError("Expected a nonempty image at the supplied public URL")
+        res = drv.edit_image(source.content, prompt, {})
     return _payload(res, "images")
 
 

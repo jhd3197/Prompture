@@ -889,14 +889,17 @@ def get_available_models(
     """
     ttl = cache_ttl if cache_ttl is not None else _DISCOVERY_CACHE_TTL
 
-    # Build cache key — include a hash of env-provided fields to avoid cross-bot pollution
-    mode = "grouped" if grouped else ("source" if include_source else str(include_capabilities))
-    if env is not None:
-        env_sig = tuple(sorted(k for k, v in vars(env).items() if v is not None))
-        env_hash = hashlib.md5(str(env_sig).encode(), usedforsecurity=False).hexdigest()[:8]
-        cache_key = f"models:{mode}:{verified_only}:env={env_hash}"
-    else:
-        cache_key = f"models:{mode}:{verified_only}"
+    # Include effective account and endpoint values, including settings inherited
+    # by partially specified environments. Never put raw values in keys or logs.
+    config = {f.name: _cfg_value(env, f.name, f.name.upper()) for f in dataclasses.fields(ProviderEnvironment)}
+    for desc in PROVIDER_DESCRIPTOR_MAP.values():
+        for _, attr, var in desc.list_models_kwargs:
+            config[attr] = _cfg_value(env, attr, var)
+        if desc.is_configured_check:
+            attr = desc.is_configured_check
+            config[attr] = _cfg_value(env, attr, attr.upper())
+    fingerprint = hashlib.sha256(json.dumps(config, sort_keys=True, default=str).encode()).hexdigest()
+    cache_key = f"models:{grouped}:{include_source}:{include_capabilities}:{verified_only}:{fingerprint}"
 
     if not force_refresh:
         cached = _discovery_cache.get(cache_key)

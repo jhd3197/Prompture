@@ -18,15 +18,22 @@ from pydantic import BaseModel
 
 from ..drivers.async_base import AsyncDriver
 from ..drivers.async_registry import get_async_driver_for_model
+from ..exceptions import ExtractionError
 from ._usage import extraction_attempt, tracked_extraction
 from .core import (
     TOON_DATA_NOTE,
     ExtractResult,
     _build_usage,
+    _cached_result,
     _calculate_token_savings,
+    _check_schema,
     _dataframe_to_toon,
     _json_to_toon,
     _merge_usage,
+    _parse_failure,
+    _parse_json,
+    _request_cache_key,
+    _require_immediate,
     json_repair_prompt,
     normalize_field_value,
     wrap_untrusted,
@@ -66,13 +73,14 @@ async def clean_json_text_with_ai(
     if options is None:
         options = {}
     try:
-        json.loads(text)
+        _parse_json(text, json_schema)
         return text, {}
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, ExtractionError):
         pass
 
     prompt = json_repair_prompt(text, json_schema=json_schema, error=error)
     resp = await driver.generate_with_hooks(prompt, options)
+    _require_immediate(resp)
     raw = resp.get("text", "")
     meta = resp.get("meta", {})
     cleaned = clean_json_text(raw)
@@ -118,6 +126,7 @@ async def render_output(
         resp = await driver.generate_messages_with_hooks(messages, options)
     else:
         resp = await driver.generate_with_hooks(full_prompt, options)
+    _require_immediate(resp)
     raw = resp.get("text", "")
 
     if output_format in ("text", "html"):
@@ -170,8 +179,9 @@ async def _extract_via_tool_call(
     except (NotImplementedError, TypeError):
         return None
 
+    _require_immediate(resp)
     tool_calls = resp.get("tool_calls", [])
-    if not tool_calls:
+    if not tool_calls or tool_calls[0].get("name") != "extract_data":
         return None
 
     args = tool_calls[0].get("arguments", {})
@@ -198,6 +208,7 @@ async def ask_for_json(
     json_mode: Literal["auto", "on", "off"] = "auto",
     system_prompt: str | None = None,
     strategy: str | StructuredOutputStrategy | None = None,
+    _defer_validation: bool = False,
 ) -> dict[str, Any]:
     """Send a prompt and return structured JSON output plus usage metadata (async version)."""
     if options is None:
@@ -205,25 +216,37 @@ async def ask_for_json(
     if output_format not in ("json", "toon"):
         raise ValueError(f"Unsupported output_format '{output_format}'. Use 'json' or 'toon'.")
 
+    if options.get("background"):
+        raise ValueError(
+            "Extraction needs an immediate result. Use the driver and retrieve_response() for background jobs."
+        )
+    validation_schema = None if _defer_validation else json_schema
+    if _defer_validation:
+        cache = False
     # --- cache lookup ---
-    from ..infra.cache import get_cache, make_cache_key
+    from ..infra.cache import get_cache
 
     _cache = get_cache()
     use_cache = cache if cache is not None else _cache.enabled
     _force = cache is True
     cache_key: str | None = None
     if use_cache:
-        cache_key = make_cache_key(
-            prompt=content_prompt,
-            model_name=model_name,
-            schema=json_schema,
-            options=options,
+        cache_key = _request_cache_key(
+            content_prompt,
+            model_name,
+            json_schema,
+            options,
+            driver=driver,
+            system_prompt=system_prompt,
+            strategy=strategy,
+            json_mode=json_mode,
             output_format=output_format,
+            ai_cleanup=ai_cleanup,
         )
-        cached = _cache.get(cache_key, force=_force)
-        if cached is not None:
-            cached["usage"]["cache_hit"] = True
-            return cached  # type: ignore[no-any-return]
+        if cache_key is not None:
+            cached = _cache.get(cache_key, force=_force)
+            if cached is not None:
+                return _cached_result(cached)
 
     schema_string = json.dumps(json_schema, indent=2)
     if output_format == "toon" and toon is None:
@@ -240,6 +263,13 @@ async def ask_for_json(
         tool_result = await _extract_via_tool_call(
             driver, content_prompt, json_schema, model_name, options, system_prompt
         )
+        if tool_result is not None and validation_schema:
+            try:
+                _check_schema(tool_result["json_object"], validation_schema)
+            except ExtractionError as exc:
+                raise ExtractionError(
+                    str(exc), usage=tool_result["usage"], raw_text=tool_result["json_string"]
+                ) from exc
         if tool_result is not None:
             tool_result["usage"]["strategy"] = resolved_strategy.value
             if output_format == "toon":
@@ -300,11 +330,12 @@ async def ask_for_json(
         resp = await driver.generate_messages_with_hooks(messages, options)
     else:
         resp = await driver.generate_with_hooks(full_prompt, options)
+    _require_immediate(resp)
     raw = resp.get("text", "")
     cleaned = clean_json_text(raw)
 
     try:
-        json_obj = json.loads(cleaned)
+        json_obj = _parse_json(cleaned, validation_schema)
         json_string = cleaned
         toon_string = None
         if output_format == "toon":
@@ -325,14 +356,14 @@ async def ask_for_json(
             _cache.set(cache_key, cached_copy, force=_force)
 
         return result
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, ExtractionError) as e:
         if ai_cleanup:
             cleaned_fixed, cleanup_meta = await clean_json_text_with_ai(
                 driver, cleaned, model_name, options, json_schema=json_schema, error=str(e)
             )
 
             try:
-                json_obj = json.loads(cleaned_fixed)
+                json_obj = _parse_json(cleaned_fixed, validation_schema)
 
                 # Combine usage from original call and cleanup call
                 original_meta = resp.get("meta", {})
@@ -359,10 +390,13 @@ async def ask_for_json(
                     _cache.set(cache_key, cached_copy, force=_force)
 
                 return result
-            except json.JSONDecodeError:
-                raise e from None
+            except (json.JSONDecodeError, ExtractionError) as repair_error:
+                usage = _merge_usage(
+                    resp.get("meta", {}), cleanup_meta, model_name or getattr(driver, "model", ""), resp
+                )
+                raise _parse_failure(resp, cleaned_fixed, repair_error, usage) from repair_error
         else:
-            raise e
+            raise _parse_failure(resp, raw, e, _build_usage(resp, model_name or getattr(driver, "model", ""))) from e
 
 
 async def extract_and_jsonify(
@@ -378,10 +412,11 @@ async def extract_and_jsonify(
     system_prompt: str | None = None,
     reasoning_strategy: str | ReasoningStrategyProtocol | None = None,
     strategy: str | StructuredOutputStrategy | None = None,
+    cache: bool | None = None,
+    _defer_validation: bool = False,
 ) -> dict[str, Any]:
     """Extract structured information using automatic async driver selection (async version)."""
-    if options is None:
-        options = {}
+    options = dict(options or {})
     if not isinstance(text, str):
         raise ValueError("Text input must be a string")
     if not text or not text.strip():
@@ -425,6 +460,8 @@ async def extract_and_jsonify(
         output_format=output_format,
         json_mode=json_mode,
         system_prompt=system_prompt,
+        cache=cache,
+        _defer_validation=_defer_validation,
         strategy=strategy,
     )
     result["usage"]["reasoning_strategy"] = _strategy_name(reasoning_strategy)
@@ -445,8 +482,7 @@ async def manual_extract_and_jsonify(
     reasoning_strategy: str | ReasoningStrategyProtocol | None = None,
 ) -> dict[str, Any]:
     """Extract structured information using an explicitly provided async driver."""
-    if options is None:
-        options = {}
+    options = dict(options or {})
     if not isinstance(text, str):
         raise ValueError("Text input must be a string")
     if not text or not text.strip():
@@ -643,31 +679,35 @@ async def extract_with_model(
         raise ValueError("Text input cannot be empty")
 
     # --- cache lookup ---
-    from ..infra.cache import get_cache, make_cache_key
+    from ..infra.cache import get_cache
 
+    schema = model_cls.model_json_schema()
     _cache = get_cache()
     use_cache = cache if cache is not None else _cache.enabled
     _force = cache is True
     cache_key: str | None = None
     if use_cache:
-        schema_for_key = model_cls.model_json_schema()
-        cache_key = make_cache_key(
-            prompt=f"{instruction_template} {text}",
-            model_name=model_name or "",
-            schema=schema_for_key,
-            options=options,
+        cache_key = _request_cache_key(
+            text,
+            model_name or "",
+            schema,
+            options,
+            instruction=instruction_template,
+            pydantic_class=f"{model_cls.__module__}.{model_cls.__qualname__}",
+            system_prompt=system_prompt,
+            strategy=strategy,
+            json_mode=json_mode,
             output_format=output_format,
-            pydantic_qualname=model_cls.__qualname__,
+            reasoning_strategy=reasoning_strategy,
+            ai_cleanup=ai_cleanup,
         )
-        cached = _cache.get(cache_key, force=_force)
-        if cached is not None:
-            cached["usage"]["cache_hit"] = True
-            cached["model"] = model_cls(**cached["json_object"])
-            return ExtractResult(cached)
+        if cache_key is not None:
+            cached = _cache.get(cache_key, force=_force)
+            if cached is not None:
+                cached["model"] = model_cls(**cached["json_object"])
+                return ExtractResult(_cached_result(cached))
 
     logger.info("[async-extract] Starting async extract_with_model")
-
-    schema = model_cls.model_json_schema()
 
     async def _attempt() -> tuple[dict[str, Any], BaseModel]:
         result = await extract_and_jsonify(
@@ -681,6 +721,8 @@ async def extract_with_model(
             json_mode=json_mode,
             system_prompt=system_prompt,
             reasoning_strategy=reasoning_strategy,
+            cache=False,
+            _defer_validation=True,
             strategy=strategy,
         )
 
@@ -719,6 +761,8 @@ async def extract_with_model(
             result, model_instance = await _attempt()
             break
         except Exception as exc:
+            if isinstance(exc, ExtractionError) and exc.stop_reason == "pending":
+                raise
             last_exc = exc
             if attempt < attempts:
                 logger.warning(
@@ -740,7 +784,7 @@ async def extract_with_model(
             "json_object": result_dict["json_object"],
             "usage": {**result_dict["usage"], "raw_response": {}},
         }
-        _cache.set(cache_key, cached_copy)
+        _cache.set(cache_key, cached_copy, force=_force)
 
     result_dict["model"] = model_instance
 
@@ -821,6 +865,8 @@ async def stepwise_extract_with_model(
             result = await extract_and_jsonify(
                 text=text,
                 json_schema=field_schema,
+                _defer_validation=True,
+                cache=False,
                 model_name=model_name,
                 instruction_template=instruction_template.format(field_name=field_name),
                 ai_cleanup=ai_cleanup,

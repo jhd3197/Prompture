@@ -8,15 +8,17 @@ models that exist upstream but aren't tracked locally.
 
 By default the script is informational and always exits 0 (drift is reported
 but not treated as a failure, since local data may intentionally diverge from
-models.dev). Pass ``--strict`` to exit non-zero on any drift or missing model.
+models.dev). Use ``--strict-prices`` for price drift or ``--strict`` for all drift and missing models.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -56,8 +58,45 @@ def _remote_limit(entry: dict[str, Any], path: tuple[str, str]) -> Any:
     return node
 
 
+_PRICE_KEYS = ("input", "output", "cache_read", "cache_write", "reasoning")
+
+
+def _effective_cost(local: dict[str, Any], remote_cost: Any) -> Any:
+    """Compare the active price, recognizing a catalog already listing the next full tier."""
+    cost = local.get("cost")
+    today = datetime.now(timezone.utc).date().isoformat()
+    for item in sorted(local.get("cost_schedule", []), key=lambda row: row["effective_date"]):
+        if item["effective_date"] <= today:
+            cost = item["cost"]
+            continue
+        # Some feeds publish standard prices during a temporary discount.
+        future = item["cost"]
+        if isinstance(remote_cost, dict) and all(
+            key in future and future[key] == remote_cost.get(key)
+            for key in _PRICE_KEYS
+            if key in remote_cost or key in ("input", "output")
+        ):
+            return future
+        break
+    return cost
+
+
 def _compare_model(provider: str, model_id: str, local: dict[str, Any], remote: dict[str, Any]) -> list[str]:
     drifts: list[str] = []
+    # Both sources express these token rates in USD per million tokens.
+    remote_cost = remote.get("cost")
+    local_cost = _effective_cost(local, remote_cost)
+    if isinstance(local_cost, dict) and isinstance(remote_cost, dict):
+        for key in _PRICE_KEYS:
+            ours, theirs = local_cost.get(key), remote_cost.get(key)
+            if ours is None or theirs is None:
+                continue
+            try:
+                matches = math.isclose(float(ours), float(theirs), rel_tol=1e-9)
+            except (TypeError, ValueError):
+                matches = False
+            if not matches:
+                drifts.append(f"{provider}/{model_id}: cost.{key} local={ours} remote={theirs} (stale)")
     for local_field, path in _LIMIT_FIELDS.items():
         if local_field not in local:
             continue
@@ -98,13 +137,14 @@ def main() -> int:
         action="store_true",
         help="Exit non-zero on any drift or missing model. Default is informational (always exit 0).",
     )
+    parser.add_argument("--strict-prices", action="store_true", help="Fail on price drift or an unavailable feed.")
     args = parser.parse_args()
 
     print("Checking pricing/capability freshness against models.dev...")
     data = _fetch_from_api()
-    if data is None:
-        print("could not reach models.dev, skipping check")
-        return 0
+    if not data:
+        print("No pricing data available from models.dev")
+        return int(args.strict or args.strict_prices)
 
     rate_files = sorted(RATES_DIR.glob("*.json"))
     if not rate_files:
@@ -163,7 +203,7 @@ def main() -> int:
             print(f"... and {len(all_missing) - 50} more")
 
     if all_drifts or all_missing:
-        if args.strict:
+        if args.strict or (args.strict_prices and any(": cost." in line for line in all_drifts)):
             return 1
         print("\n(informational mode: drift reported but not failing — pass --strict to enforce)")
     return 0

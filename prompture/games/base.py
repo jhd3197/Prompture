@@ -1017,6 +1017,9 @@ class GameHarness:
 
         stop = threading.Event()
         kwargs: dict[str, Any] = {
+            # The game validates the normalized choice (e.g. UCI or SAN) and
+            # returns move-specific feedback for an invalid attempt.
+            "_defer_validation": True,
             "ai_cleanup": False,
             "model_name": self.model,
             "options": self.options if options is None else options,

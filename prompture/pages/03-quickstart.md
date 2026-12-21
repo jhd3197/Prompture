@@ -2,11 +2,11 @@
 
 ## Basic Setup
 
-Make sure you have your API keys configured in a `.env` file:
+Add the keys for the providers you use to a local `.env` file.
 
 ```bash
 OPENAI_API_KEY=your_openai_api_key_here
-ANTHROPIC_API_KEY=your_anthropic_api_key_here
+GOOGLE_API_KEY=your_google_api_key_here
 ```
 
 ## Your First Extraction
@@ -14,21 +14,25 @@ ANTHROPIC_API_KEY=your_anthropic_api_key_here
 ```python
 from prompture import extract_and_jsonify
 
-fields = {
-    "name": "string",
-    "age": "integer",
-    "occupation": "string"
+schema = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "age": {"type": "integer"},
+        "occupation": {"type": "string"},
+    },
+    "required": ["name", "age", "occupation"],
 }
 
 text = "Sarah Johnson is a 32-year-old software engineer at TechCorp."
 
 result = extract_and_jsonify(
-    prompt=text,
-    fields=fields,
+    text=text,
+    json_schema=schema,
     model_name="openai/gpt-6-luna"
 )
 
-print(result)
+print(result["json_object"])
 # {"name": "Sarah Johnson", "age": 32, "occupation": "software engineer"}
 ```
 
@@ -64,12 +68,13 @@ class Person(BaseModel):
 text = "Dr. Alice Smith, 45, is a cardiologist. Email: alice@hospital.com"
 
 result = extract_with_model(
-    model_class=Person,
-    prompt=text,
+    model_cls=Person,
+    text=text,
     model_name="openai/gpt-6-luna"
 )
 
-print(f"Name: {result.name}, Age: {result.age}")
+person = result["model"]
+print(person.name, person.age)
 ```
 
 ## Custom Field Definitions
@@ -98,37 +103,31 @@ His skills include Python, machine learning, SQL, and data visualization.
 """
 
 result = extract_with_model(
-    model_class=Professional,
-    prompt=text,
+    model_cls=Professional,
+    text=text,
     model_name="openai/gpt-6-luna"
 )
 
-print(f"Skills: {', '.join(result.skills)}")
+professional = result["model"]
+print(", ".join(professional.skills or []))
 ```
 
 ## Different LLM Providers
 
-Simply change the `model_name` parameter:
+To run the first example with Gemini, reuse its schema and choose the Google driver.
 
 ```python
-# OpenAI
-result = extract_and_jsonify(text, fields, model_name="openai/gpt-6-luna")
+from prompture import extract_and_jsonify
 
-# Anthropic Claude
-result = extract_and_jsonify(text, fields, model_name="anthropic/claude-3-haiku-20240307")
-
-# Google Gemini
-result = extract_and_jsonify(text, fields, model_name="google/gemini-pro")
-
-# Groq (fast inference)
-result = extract_and_jsonify(text, fields, model_name="groq/llama2-70b-4096")
-
-# Local models via Ollama
-result = extract_and_jsonify(text, fields, model_name="ollama/llama2")
+text = "Sarah Johnson is a 32-year-old software engineer at TechCorp."
+result = extract_and_jsonify(text, schema, model_name="google/gemini-4-carbon")
+print(result["json_object"])
 ```
 
-## Configuration Tips
+## Configuration tips
 
-- **Model Selection**: Use `gpt-6-luna` for fast/cheap, `gpt-6.2-astra` for complex tasks, local models for privacy.
-- **Field Definitions**: Use built-in fields when possible. Register custom fields for domain-specific data.
-- **Error Handling**: Always wrap extraction calls in try-catch blocks.
+- Use `get_available_models(force_refresh=True)` after changing accounts.
+- Catch `ExtractionError` to inspect invalid replies and their usage.
+- For background processing, submit through the OpenAI driver and resume with `retrieve_response()`. Extraction requires an immediate reply.
+- Use `quote_media_cost("runway/nano_banana_3")` before generation. A return value of `None` means pricing is unknown. The numeric `estimate_media_cost()` API returns zero in that case.
+- Image agent tools return hosted URLs or local file URLs for inline images. Keep the returned files available for as long as your application needs them.

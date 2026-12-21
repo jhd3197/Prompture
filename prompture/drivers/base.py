@@ -597,7 +597,8 @@ class Driver(ABC):
                 "elapsed_ms": elapsed_ms,
             },
         )
-        self._auto_record_usage(resp, elapsed_ms)
+        if resp.get("stop_reason") != "pending":
+            self._auto_record_usage(resp, elapsed_ms)
         return resp
 
     def generate_messages_with_hooks(self, messages: list[dict[str, Any]], options: dict[str, Any]) -> dict[str, Any]:
@@ -638,7 +639,8 @@ class Driver(ABC):
                 "elapsed_ms": elapsed_ms,
             },
         )
-        self._auto_record_usage(resp, elapsed_ms)
+        if resp.get("stop_reason") != "pending":
+            self._auto_record_usage(resp, elapsed_ms)
         return resp
 
     def generate_messages_with_tools_with_hooks(
@@ -685,7 +687,8 @@ class Driver(ABC):
                 "elapsed_ms": elapsed_ms,
             },
         )
-        self._auto_record_usage(resp, elapsed_ms)
+        if resp.get("stop_reason") != "pending":
+            self._auto_record_usage(resp, elapsed_ms)
         return resp
 
     # ------------------------------------------------------------------

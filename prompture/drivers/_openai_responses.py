@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -236,6 +238,49 @@ def result_from_response(driver: Any, response: Any, model: str, options: dict[s
     }
 
 
+_jobs_lock = threading.Lock()
+
+
+def _remember_background(driver: Any, result: dict[str, Any], options: dict[str, Any]) -> bool:
+    """Claim final usage once per response across concurrent polls on this driver.
+
+    Retain only billing options and a completion flag for consistent repeat reads.
+    Bound history so long-lived clients do not retain every completed response.
+    """
+    response_id = result["meta"].get("response_id")
+    if not response_id:
+        return False
+    with _jobs_lock:
+        jobs = vars(driver).setdefault("_background_jobs", OrderedDict())
+        if response_id in jobs and jobs[response_id][0]:
+            return False
+        pending = result["stop_reason"] == "pending"
+        jobs[response_id] = (
+            not pending,
+            {k: options[k] for k in ("background_options", "prompt_cache_retention", "service_tier") if k in options},
+        )
+        jobs.move_to_end(response_id)
+        if len(jobs) > 4096:
+            jobs.popitem(last=False)
+        return not pending
+
+
+def retrieved_result(
+    driver: Any, response_id: str, response: Any, options: dict[str, Any], elapsed_ms: float
+) -> dict[str, Any]:
+    with _jobs_lock:
+        saved = vars(driver).get("_background_jobs", {}).get(response_id, (False, {}))[1]
+    effective = {**saved, **options}
+    result = result_from_response(driver, response, value(response, "model") or driver.model, effective)
+    if _remember_background(driver, result, effective):
+        driver._fire_callback(
+            "on_response",
+            {"text": result["text"], "meta": result["meta"], "driver": type(driver).__name__, "elapsed_ms": elapsed_ms},
+        )
+        driver._auto_record_usage(result, elapsed_ms)
+    return result
+
+
 def generate(
     driver: Any, messages: list[dict[str, Any]], options: dict[str, Any], tools: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
@@ -243,6 +288,8 @@ def generate(
     with capture_rate_limits() as limits:
         response = driver.client.responses.create(**request)
     result = result_from_response(driver, response, request["model"], options)
+    if request.get("background"):
+        _remember_background(driver, result, options)
     add_rate_limits(result["meta"], limits.snapshot)
     return result
 
@@ -254,6 +301,8 @@ async def agenerate(
     with capture_rate_limits() as limits:
         response = await driver.client.responses.create(**request)
     result = result_from_response(driver, response, request["model"], options)
+    if request.get("background"):
+        _remember_background(driver, result, options)
     add_rate_limits(result["meta"], limits.snapshot)
     return result
 

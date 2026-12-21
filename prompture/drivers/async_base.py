@@ -194,7 +194,8 @@ class AsyncDriver(ABC):
                 "elapsed_ms": elapsed_ms,
             },
         )
-        self._auto_record_usage(resp, elapsed_ms)
+        if resp.get("stop_reason") != "pending":
+            self._auto_record_usage(resp, elapsed_ms)
         return resp
 
     async def generate_messages_with_hooks(
@@ -227,7 +228,8 @@ class AsyncDriver(ABC):
                 "elapsed_ms": elapsed_ms,
             },
         )
-        self._auto_record_usage(resp, elapsed_ms)
+        if resp.get("stop_reason") != "pending":
+            self._auto_record_usage(resp, elapsed_ms)
         return resp
 
     async def generate_messages_with_tools_with_hooks(
@@ -263,7 +265,8 @@ class AsyncDriver(ABC):
                 "elapsed_ms": elapsed_ms,
             },
         )
-        self._auto_record_usage(resp, elapsed_ms)
+        if resp.get("stop_reason") != "pending":
+            self._auto_record_usage(resp, elapsed_ms)
         return resp
 
     # ------------------------------------------------------------------

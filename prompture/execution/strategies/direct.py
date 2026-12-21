@@ -136,6 +136,8 @@ class DirectStrategy(ExecutionStrategy):
                     options=options,
                     system_prompt=system_prompt,
                     images=None,
+                    # Book the call before domain validation and budgeted repair.
+                    _defer_validation=request.output_model is not None,
                     strategy=request.structured_output_strategy,
                 )
                 usage = (response or {}).get("usage") or {}

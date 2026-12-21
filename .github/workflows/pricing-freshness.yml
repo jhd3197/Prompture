@@ -22,4 +22,4 @@ jobs:
           pip install -e ".[test,all]"
 
       - name: Check pricing freshness
-        run: python scripts/check_pricing_freshness.py
+        run: python scripts/check_pricing_freshness.py --strict-prices
