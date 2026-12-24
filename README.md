@@ -1,8 +1,12 @@
-<p align="center">
-  <img width="800" alt="prompture" src="https://github.com/user-attachments/assets/005f8019-b5f0-4128-9605-dd672693c46b" />
+<div align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/prompture-hero.png" />
+    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/screenshots/prompture-hero.webp" />
+    <img width="100%" alt="Prompture — Extract structured JSON, transcribe audio, and search the web with AI agents." src="https://raw.githubusercontent.com/jhd3197/Prompture/main/docs/screenshots/prompture-hero.webp" />
+  </picture>
   <h1 align="center">Prompture</h1>
   <p align="center">Structured JSON extraction from any LLM. Schema-enforced, Pydantic-native, multi-provider.</p>
-</p>
+</div>
 
 <p align="center">
   <a href="https://pypi.org/project/prompture/"><img src="https://badge.fury.io/py/prompture.svg" alt="PyPI version"></a>
