@@ -1,4 +1,109 @@
 {
+  "gpt-6.2-sol": {
+    "supports_temperature": false,
+    "supports_tool_use": true,
+    "supports_structured_output": true,
+    "supports_vision": true,
+    "is_reasoning": true,
+    "context_window": 1050000,
+    "max_output_tokens": 128000,
+    "modalities_input": [
+      "text",
+      "image"
+    ],
+    "modalities_output": [
+      "text"
+    ],
+    "api_type": "openai",
+    "tokens_param": "max_completion_tokens",
+    "cost": {
+      "input": 2,
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "output": 10
+    },
+    "pricing_source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+    "pricing_verified_at": "2026-12-14"
+  },
+  "gpt-6.2-astra": {
+    "supports_temperature": false,
+    "supports_tool_use": true,
+    "supports_structured_output": true,
+    "supports_vision": true,
+    "is_reasoning": true,
+    "context_window": 1050000,
+    "max_output_tokens": 128000,
+    "modalities_input": [
+      "text",
+      "image"
+    ],
+    "modalities_output": [
+      "text"
+    ],
+    "api_type": "openai",
+    "tokens_param": "max_completion_tokens",
+    "cost": {
+      "input": 8,
+      "cache_read": 0.4,
+      "cache_write": 10,
+      "output": 40
+    },
+    "pricing_source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+    "pricing_verified_at": "2026-12-14"
+  },
+  "gpt-6.3-astra": {
+    "supports_temperature": false,
+    "supports_tool_use": true,
+    "supports_structured_output": true,
+    "supports_vision": true,
+    "is_reasoning": true,
+    "context_window": 1050000,
+    "max_output_tokens": 128000,
+    "modalities_input": [
+      "text",
+      "image",
+      "audio"
+    ],
+    "modalities_output": [
+      "text"
+    ],
+    "api_type": "openai",
+    "tokens_param": "max_completion_tokens",
+    "cost": {
+      "input": 8,
+      "cache_read": 0.4,
+      "cache_write": 10,
+      "output": 40
+    },
+    "pricing_source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+    "pricing_verified_at": "2026-12-14"
+  },
+  "gpt-6-luna": {
+    "supports_temperature": false,
+    "supports_tool_use": true,
+    "supports_structured_output": true,
+    "supports_vision": true,
+    "is_reasoning": true,
+    "context_window": 1050000,
+    "max_output_tokens": 128000,
+    "modalities_input": [
+      "text",
+      "image"
+    ],
+    "modalities_output": [
+      "text"
+    ],
+    "api_type": "openai",
+    "tokens_param": "max_completion_tokens",
+    "cost": {
+      "input": 0.1,
+      "cache_read": 0.01,
+      "cache_write": 0.125,
+      "output": 0.5
+    },
+    "pricing_source": "https://developers.openai.com/api/docs/models/gpt-6-luna",
+    "pricing_verified_at": "2026-12-14"
+  },
   "gpt-5.5": {
     "supports_temperature": false,
     "supports_tool_use": true,
@@ -52,7 +157,7 @@
     "supports_tool_use": true,
     "supports_structured_output": true,
     "supports_vision": true,
-    "is_reasoning": false,
+    "is_reasoning": true,
     "context_window": 1050000,
     "max_output_tokens": 128000,
     "modalities_input": ["text", "image"],
@@ -70,9 +175,9 @@
     "supports_tool_use": true,
     "supports_structured_output": true,
     "supports_vision": true,
-    "is_reasoning": false,
-    "context_window": 1000000,
-    "max_output_tokens": 100000,
+    "is_reasoning": true,
+    "context_window": 400000,
+    "max_output_tokens": 128000,
     "modalities_input": ["text", "image"],
     "modalities_output": ["text"],
     "api_type": "openai",
@@ -83,9 +188,9 @@
     "supports_tool_use": true,
     "supports_structured_output": true,
     "supports_vision": true,
-    "is_reasoning": false,
-    "context_window": 1000000,
-    "max_output_tokens": 100000,
+    "is_reasoning": true,
+    "context_window": 400000,
+    "max_output_tokens": 128000,
     "modalities_input": ["text", "image"],
     "modalities_output": ["text"],
     "api_type": "openai",

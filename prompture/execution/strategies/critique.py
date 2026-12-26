@@ -202,6 +202,8 @@ class DraftAndCritiqueStrategy(ExecutionStrategy):
                 model_name=ctx.model,
                 options=self.merged_options(request),
                 system_prompt=self.system_prompt_for(request),
+                # Book the call before domain validation and budgeted repair.
+                _defer_validation=request.output_model is not None,
                 strategy=request.structured_output_strategy,
             )
             usage = (response or {}).get("usage") or {}

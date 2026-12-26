@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
@@ -16,6 +17,7 @@ from ..media.video import video_from_url
 from .aggregator_base import extract_media_urls
 from .async_img_gen_base import AsyncImageGenDriver
 from .async_video_gen_base import AsyncVideoGenDriver
+from .img_gen_base import edit_images_list
 from .job_runner import async_poll_job, normalize_status
 from .lipsync_base import AsyncLipsyncDriver
 from .music_base import AsyncMusicGenDriver
@@ -204,6 +206,8 @@ class AsyncAggregatorClient:
                 n=int(pricing.get("n") or max(len(assets), 1)),
                 duration_seconds=float(pricing.get("duration_seconds") or 0.0),
                 resolution=pricing.get("resolution"),
+                reference_count=pricing.get("reference_count", 0),
+                enable_web_search=pricing.get("enable_web_search", False),
             )
         return JobResult(
             handle=handle.with_status(status),
@@ -214,11 +218,13 @@ class AsyncAggregatorClient:
         )
 
     def _media_cost(
-        self, slug: str, *, n: int = 1, duration_seconds: float = 0.0, resolution: str | None = None
+        self, slug: str, *, n: int = 1, duration_seconds: float = 0.0, resolution: str | None = None, **pricing: Any
     ) -> float:
         from ..infra.media_pricing import estimate_media_cost
 
-        return estimate_media_cost(f"{self.PROVIDER}/{slug}", n=n, duration_seconds=duration_seconds, resolution=resolution)
+        return estimate_media_cost(
+            f"{self.PROVIDER}/{slug}", n=n, duration_seconds=duration_seconds, resolution=resolution, **pricing
+        )
 
     def _effective_duration(self, slug: str, options: dict[str, Any]) -> float:
         """The duration the provider will actually bill for.
@@ -292,7 +298,13 @@ class AsyncAggregatorImageDriver(AsyncAggregatorClient, AsyncImageGenDriver):
         self, slug: str, request_id: str | None, result: dict[str, Any], options: dict[str, Any]
     ) -> dict[str, Any]:
         images = [image_from_url(u) for u in self.extract_urls(result)]
-        cost = self._media_cost(slug, n=max(len(images), 1))
+        cost = self._media_cost(
+            slug,
+            n=max(len(images), 1),
+            resolution=options.get("resolution"),
+            reference_count=len(options.get("images_list") or []),
+            enable_web_search=options.get("enable_web_search", False),
+        )
         return {
             "images": images,
             "meta": {
@@ -313,7 +325,15 @@ class AsyncAggregatorImageDriver(AsyncAggregatorClient, AsyncImageGenDriver):
                 return self._finalize_image(slug, None, submitted, options)
             if not options.get("poll", True):
                 handle = self._make_handle(
-                    slug, request_id, "image", pricing={"n": int(options.get("n") or 1)}
+                    slug,
+                    request_id,
+                    "image",
+                    pricing={
+                        "n": int(options.get("n") or 1),
+                        "resolution": options.get("resolution"),
+                        "reference_count": len(options.get("images_list") or []),
+                        "enable_web_search": options.get("enable_web_search", False),
+                    },
                 )
                 return {
                     "images": [],
@@ -343,13 +363,19 @@ class AsyncAggregatorImageDriver(AsyncAggregatorClient, AsyncImageGenDriver):
         return await self._run_image(slug, self.build_image_payload(prompt, options), options)
 
     async def edit_image(
-        self, image: bytes, prompt: str, options: dict[str, Any], *, mask: bytes | None = None
+        self,
+        image: bytes | Sequence[bytes],
+        prompt: str,
+        options: dict[str, Any],
+        *,
+        mask: bytes | None = None,
     ) -> dict[str, Any]:
+        (source,) = edit_images_list(image, self.max_edit_images)
         self._require_key()
         slug = options.get("model", self.model)
         payload = self.build_image_payload(prompt, options)
         if "image_url" not in payload:
-            payload["image_url"] = await self.upload_file(image, filename="input.png")
+            payload["image_url"] = await self.upload_file(source, filename="input.png")
         if mask is not None:
             payload["mask_url"] = await self.upload_file(mask, filename="mask.png")
         return await self._run_image(slug, payload, options)
@@ -386,7 +412,9 @@ class AsyncAggregatorVideoDriver(AsyncAggregatorClient, AsyncVideoGenDriver):
             request_id, submitted = await self._submit(client, slug, payload)
             if request_id is not None and not options.get("poll", True):
                 handle = self._make_handle(
-                    slug, request_id, "video",
+                    slug,
+                    request_id,
+                    "video",
                     pricing={"n": 1, "duration_seconds": duration, "resolution": options.get("resolution")},
                 )
                 return {
@@ -495,7 +523,9 @@ class AsyncAggregatorLipsyncDriver(AsyncAggregatorClient, AsyncLipsyncDriver):
             request_id, submitted = await self._submit(client, slug, payload)
             if request_id is not None and not options.get("poll", True):
                 handle = self._make_handle(
-                    slug, request_id, "lipsync",
+                    slug,
+                    request_id,
+                    "lipsync",
                     pricing={"n": 1, "duration_seconds": duration},
                 )
                 return {

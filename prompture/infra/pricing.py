@@ -90,6 +90,13 @@ MODEL_PRICING_RULES: dict[tuple[str, str], dict[str, Any]] = {
         "regional_multiplier": 1.1,
     },
 }
+for _model in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"):
+    MODEL_PRICING_RULES[("openai", _model)] = {
+        "url": f"https://developers.openai.com/api/docs/models/{_model}",
+        "verified_at": "2026-12-14",
+        "service_tiers": {"batch": 0.5, "fast": 2.0},
+        "long_context": {"threshold": 272_000, "input_multiplier": 2.0, "output_multiplier": 1.5},
+    }
 for _model in ("claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4-7"):
     MODEL_PRICING_RULES[("anthropic", _model)] = {
         "url": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -109,7 +116,14 @@ def get_model_pricing_rules(provider: str, model_id: str) -> dict[str, Any]:
     rules = MODEL_PRICING_RULES.get((provider, model_id))
     if rules is None:
         rules = MODEL_PRICING_RULES.get((provider, _strip_to_base_model(model_id)))
-    return copy.deepcopy(rules or {})
+    result = copy.deepcopy(rules or {})
+    if provider == "openai" and (_strip_to_base_model(model_id) or model_id) in {"gpt-6.2-sol", "gpt-6.2-astra"}:
+        from datetime import datetime, timezone
+
+        # The published price changes at midnight on March 1, 2027 (Pacific standard time).
+        cutoff = datetime(2027, 3, 1, 8, tzinfo=timezone.utc)
+        result["service_tiers"]["ultrafast"] = 3.0 if datetime.now(timezone.utc) < cutoff else 6.0
+    return result
 
 
 def register_pricing_source(source: PricingSource, *, replace: bool = False) -> None:

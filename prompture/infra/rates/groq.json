@@ -46,10 +46,12 @@
     "api_type": "openai-compatible",
     "tokens_param": "max_tokens",
     "cost": {
-      "input": 0.15,
-      "output": 0.60,
-      "cache_read": 0.075
-    }
+      "input": 0.33,
+      "output": 0.71,
+      "cache_read": 0.17
+    },
+    "pricing_source": "https://console.groq.com/docs/model/openai/gpt-oss-120b",
+    "pricing_verified_at": "2026-12-21"
   },
   "openai/gpt-oss-20b": {
     "supports_temperature": true,
@@ -64,10 +66,12 @@
     "api_type": "openai-compatible",
     "tokens_param": "max_tokens",
     "cost": {
-      "input": 0.075,
-      "output": 0.30,
-      "cache_read": 0.0375
-    }
+      "input": 0.17,
+      "output": 0.36,
+      "cache_read": 0.09
+    },
+    "pricing_source": "https://console.groq.com/docs/model/openai/gpt-oss-20b",
+    "pricing_verified_at": "2026-12-21"
   },
   "openai/gpt-oss-safeguard-20b": {
     "supports_temperature": true,
@@ -82,10 +86,12 @@
     "api_type": "openai-compatible",
     "tokens_param": "max_tokens",
     "cost": {
-      "input": 0.075,
-      "output": 0.30,
-      "cache_read": 0.0375
-    }
+      "input": 0.17,
+      "output": 0.36,
+      "cache_read": 0.09
+    },
+    "pricing_source": "https://console.groq.com/docs/model/openai/gpt-oss-safeguard-20b",
+    "pricing_verified_at": "2026-12-21"
   },
   "meta-llama/llama-4-scout-17b-16e-instruct": {
     "supports_temperature": true,

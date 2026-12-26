@@ -43,6 +43,21 @@ class ProviderEnvironment:
     hf_endpoint: str | None = None
     hf_token: str | None = None
 
+    google_vertex_api_key: str | None = None
+    google_vertex_project_id: str | None = None
+    google_vertex_location: str | None = None
+    google_vertex_access_token: str | None = None
+    comfy_api_key: str | None = None
+    stability_endpoint: str | None = None
+    runway_api_key: str | None = None
+    runwayml_api_secret: str | None = None
+    runway_endpoint: str | None = None
+    muapi_api_key: str | None = None
+    fal_api_key: str | None = None
+    fal_key: str | None = None
+    ideogram_api_key: str | None = None
+    bfl_api_key: str | None = None
+
     def resolve(self, env_attr: str, settings_attr: str | None = None) -> str | None:
         """Return the env value if set, else fall back to global settings.
 

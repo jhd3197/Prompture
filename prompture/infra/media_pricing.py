@@ -3,7 +3,7 @@
 LLM pricing is per-token and lives in :mod:`prompture.infra.pricing` /
 ``rates/*.json`` (``cost: {input, output}``). Media pricing is shaped
 differently — per image, per second of video, per character of TTS, or a flat
-per-job charge — so it has its own curated source (``rates/_media.json``) and
+per-job charge — so it has its own curated source (``media_rates.json``) and
 its own quote function.
 
 :func:`estimate_media_cost` is the ``calculate_dynamic_cost`` equivalent a studio
@@ -30,16 +30,21 @@ __all__ = [
     "estimate_media_cost",
     "get_media_rate",
     "load_media_pricing",
+    "quote_media_cost",
     "register_media_rate",
 ]
 
 
 def _norm(model_str: str) -> str:
-    return (model_str or "").strip().lower()
+    key = (model_str or "").strip().lower()
+    provider, _, model = key.partition("/")
+    if model == "gemini-nano-banana-3" and provider in {"gemini", "vertex", "vertexai", "vertex_ai", "google_vertexai"}:
+        return "google/" + model
+    return key
 
 
 def load_media_pricing(*, reload: bool = False) -> dict[str, dict[str, Any]]:
-    """Load (and cache) the curated media rate table from ``rates/_media.json``."""
+    """Load (and cache) the curated media rate table from ``media_rates.json``."""
     global _file_cache
     if _file_cache is None or reload:
         try:
@@ -75,22 +80,23 @@ def get_media_rate(model_str: str) -> dict[str, Any] | None:
     return None
 
 
-def estimate_media_cost(
+def quote_media_cost(
     model_str: str,
     params: dict[str, Any] | None = None,
     **overrides: Any,
-) -> float:
+) -> float | None:
     """Quote the USD cost of a media generation before running it.
 
     Recognized params (via *params* dict and/or keyword *overrides*):
     ``n`` / ``num_images`` (count), ``duration_seconds`` / ``duration`` (video),
     ``characters`` (TTS), ``resolution`` (selects a resolution-specific
-    per-second rate when present). Returns ``0.0`` when no rate is known.
+    per-second rate when present). Returns ``None`` when no rate or tier is known.
+    Nano Banana quotes cover image output. Token charges may apply separately.
     """
     p: dict[str, Any] = {**(params or {}), **overrides}
     rate = get_media_rate(model_str)
     if not rate:
-        return 0.0
+        return None
 
     n = int(p.get("n", p.get("num_images", 1)) or 1)
     duration = float(p.get("duration_seconds", p.get("duration", 0)) or 0)
@@ -103,7 +109,38 @@ def estimate_media_cost(
         cost += float(per_sec_by_res[resolution]) * duration * n
     elif duration > 0 and "per_second" in rate:
         cost += float(rate["per_second"]) * duration * n
-    if "per_image" in rate:
+    if tiers := rate.get("per_image_by_resolution"):
+        if "per_svg" in rate and p.get("output_format") == "svg":
+            return round(float(rate["per_svg"]) * n, 6)
+        size = p.get("image_size") or p.get("size")
+        if size and ":" not in str(size) and str(size).lower() != "auto":
+            resolution = resolution or size
+        if "per_svg" in rate:
+            ratio = p.get("ratio") or p.get("aspect_ratio") or size
+            if ratio and (":" in str(ratio) or "x" in str(ratio)):
+                try:
+                    w, h = map(int, str(ratio).replace("x", ":").split(":"))
+                except ValueError:
+                    return None
+                if min(w, h) >= 128:
+                    pixels = w * h
+                    resolution = (
+                        "1K"
+                        if pixels < 2_000_000
+                        else "2K"
+                        if pixels < 8_000_000
+                        else "4K"
+                        if pixels < 32_000_000
+                        else "8K"
+                    )
+        tier = str(resolution or rate.get("default_resolution", "1K")).upper()
+        if tier not in tiers:
+            return None
+        cost += float(tiers[tier]) * n
+        cost += float(rate.get("per_search", 0)) * bool(p.get("enable_web_search"))
+        references = p.get("reference_count", len(p.get("images_list") or []))
+        cost += float(rate.get("per_reference", 0)) * references
+    elif "per_image" in rate:
         cost += float(rate["per_image"]) * n
     if characters > 0 and "per_character" in rate:
         cost += float(rate["per_character"]) * characters
@@ -111,3 +148,8 @@ def estimate_media_cost(
         cost += float(rate["per_job"]) * n
 
     return round(cost, 6)
+
+
+def estimate_media_cost(model_str: str, params: dict[str, Any] | None = None, **overrides: Any) -> float:
+    """Numeric compatibility API. Use quote_media_cost to distinguish missing rates from zero."""
+    return quote_media_cost(model_str, params, **overrides) or 0.0

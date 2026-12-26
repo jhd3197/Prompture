@@ -32,7 +32,7 @@ from ..media.image import ImageInput, make_image
 from ..persistence.serialization import export_conversation, import_conversation
 from ..persistence.store import load_from_file, save_to_file
 from .persona import Persona, get_persona
-from .tool_context import ToolContextMixin, ToolResultPolicy, repair_tool_pairs
+from .tool_context import ToolContextMixin, ToolResultPolicy, history_state, repair_tool_pairs
 from .tools_schema import ToolRegistry
 
 logger = logging.getLogger("prompture.async_conversation")
@@ -163,7 +163,7 @@ class AsyncConversation(ToolContextMixin):
 
         # Reasoning content from last response
         self._last_reasoning: str | None = None
-        self._last_google_parts: list[dict[str, Any]] | None = None
+        self._last_provider_state: dict[str, Any] = {}
 
         # Optional before_turn hook (sync or async callable). Fires before
         # each driver call inside the tool loop.
@@ -212,8 +212,7 @@ class AsyncConversation(ToolContextMixin):
         msg: dict[str, Any] = {"role": "assistant", "content": content}
         if self._last_reasoning:
             msg["reasoning_content"] = self._last_reasoning
-        if self._last_google_parts is not None:
-            msg["_google_parts"] = self._last_google_parts
+        msg.update(self._last_provider_state)
         return msg
 
     @property
@@ -580,7 +579,7 @@ class AsyncConversation(ToolContextMixin):
         resp = await self._driver.generate_messages_with_hooks(final_msgs, merged)
         text: str = resp.get("text", "")
         self._last_reasoning = resp.get("reasoning_content")
-        self._last_google_parts = resp.get("_google_parts")
+        self._last_provider_state = history_state(resp)
         self._accumulate_usage(resp.get("meta", {}))
         self._messages.append(self._assistant_message(text))
         return text
@@ -659,7 +658,7 @@ class AsyncConversation(ToolContextMixin):
         dispatches to the async tool execution loop.
         """
         self._last_reasoning = None
-        self._last_google_parts = None
+        self._last_provider_state = {}
 
         # Route to appropriate tool handling
         if self._tools:
@@ -681,7 +680,7 @@ class AsyncConversation(ToolContextMixin):
         text: str = resp.get("text", "")
         meta = resp.get("meta", {})
         self._last_reasoning = resp.get("reasoning_content")
-        self._last_google_parts = resp.get("_google_parts")
+        self._last_provider_state = history_state(resp)
 
         user_content = self._build_content_with_images(content, images)
         self._messages.append({"role": "user", "content": user_content})
@@ -727,7 +726,7 @@ class AsyncConversation(ToolContextMixin):
 
             if not tool_calls:
                 self._last_reasoning = resp.get("reasoning_content")
-                self._last_google_parts = resp.get("_google_parts")
+                self._last_provider_state = history_state(resp)
                 self._messages.append(self._assistant_message(text))
                 return text
 
@@ -750,8 +749,7 @@ class AsyncConversation(ToolContextMixin):
             # on subsequent requests (e.g. Moonshot reasoning models).
             if resp.get("reasoning_content") is not None:
                 assistant_msg["reasoning_content"] = resp["reasoning_content"]
-            if resp.get("_google_parts") is not None:
-                assistant_msg["_google_parts"] = resp["_google_parts"]
+            assistant_msg.update(history_state(resp))
 
             self._messages.append(assistant_msg)
             msgs.append(assistant_msg)
@@ -790,7 +788,7 @@ class AsyncConversation(ToolContextMixin):
         :meth:`Conversation.ask_with_tool_events`.
         """
         self._last_reasoning = None
-        self._last_google_parts = None
+        self._last_provider_state = {}
 
         if not self._tools:
             async for chunk in self.ask_stream(content, options, images=images):
@@ -836,7 +834,7 @@ class AsyncConversation(ToolContextMixin):
 
             if not tool_calls:
                 self._last_reasoning = resp.get("reasoning_content")
-                self._last_google_parts = resp.get("_google_parts")
+                self._last_provider_state = history_state(resp)
                 self._messages.append(self._assistant_message(text))
                 yield {"type": "text_delta", "text": text}
                 return
@@ -858,8 +856,7 @@ class AsyncConversation(ToolContextMixin):
             ]
             if resp.get("reasoning_content") is not None:
                 assistant_msg["reasoning_content"] = resp["reasoning_content"]
-            if resp.get("_google_parts") is not None:
-                assistant_msg["_google_parts"] = resp["_google_parts"]
+            assistant_msg.update(history_state(resp))
 
             self._messages.append(assistant_msg)
             msgs.append(assistant_msg)
@@ -928,7 +925,7 @@ class AsyncConversation(ToolContextMixin):
         )
 
         self._last_reasoning = None
-        self._last_google_parts = None
+        self._last_provider_state = {}
 
         if not self._tools:
             async for chunk in self.ask_stream(content, options, images=images):
@@ -989,7 +986,7 @@ class AsyncConversation(ToolContextMixin):
             tool_calls_in_turn: list[dict[str, Any]] = []
             pending_tools: list[dict[str, Any]] = []
             turn_usage: dict[str, Any] = {}
-            google_parts: list[dict[str, Any]] | None = None
+            provider_state: dict[str, Any] = {}
 
             tool_defs = self._active_tools().to_openai_format()
             stream = self._driver.generate_messages_with_tools_stream(msgs, tool_defs, merged)
@@ -1022,7 +1019,7 @@ class AsyncConversation(ToolContextMixin):
                             }
                         )
                     elif et == "message_stop":
-                        google_parts = getattr(event, "provider_state", {}).get("_google_parts")
+                        provider_state = history_state(getattr(event, "provider_state", {}))
                         turn_usage = dict(event.usage or {})
                         self._driver._auto_record_usage(
                             {"meta": turn_usage}, (time.perf_counter() - stream_started) * 1000
@@ -1072,9 +1069,8 @@ class AsyncConversation(ToolContextMixin):
             if full_thinking is not None:
                 assistant_msg["reasoning_content"] = full_thinking
                 self._last_reasoning = full_thinking
-            if google_parts is not None:
-                assistant_msg["_google_parts"] = google_parts
-                self._last_google_parts = google_parts
+            assistant_msg.update(provider_state)
+            self._last_provider_state = provider_state
 
             self._messages.append(assistant_msg)
             msgs.append(assistant_msg)
@@ -1365,7 +1361,7 @@ class AsyncConversation(ToolContextMixin):
                     self._accumulate_usage(meta)
                     if chunk.get("reasoning_content"):
                         self._last_reasoning = chunk["reasoning_content"]
-                    self._last_google_parts = chunk.get("_google_parts")
+                    self._last_provider_state = history_state(chunk)
         except Exception as exc:
             stream_error = exc
             elapsed_ms = (time.perf_counter() - t0) * 1000
@@ -1442,7 +1438,7 @@ class AsyncConversation(ToolContextMixin):
 
         self._check_budget()
         self._last_reasoning = None
-        self._last_google_parts = None
+        self._last_provider_state = {}
 
         merged = {**self._options, **(options or {})}
 
@@ -1507,7 +1503,7 @@ class AsyncConversation(ToolContextMixin):
         text = resp.get("text", "")
         meta = resp.get("meta", {})
         self._last_reasoning = resp.get("reasoning_content")
-        self._last_google_parts = resp.get("_google_parts")
+        self._last_provider_state = history_state(resp)
 
         user_content = self._build_content_with_images(content, images)
         self._messages.append({"role": "user", "content": user_content})

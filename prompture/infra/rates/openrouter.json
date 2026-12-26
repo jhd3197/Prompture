@@ -4,7 +4,7 @@
     "supports_tool_use": true,
     "supports_structured_output": true,
     "supports_vision": true,
-    "is_reasoning": false,
+    "is_reasoning": true,
     "context_window": 1050000,
     "max_output_tokens": 128000,
     "modalities_input": ["text", "image"],

@@ -80,7 +80,7 @@ class TestAsyncOpenAIDriver:
 
         mock_client.chat.completions.create = AsyncMock(return_value=mock_resp)
 
-        driver = AsyncOpenAIDriver(api_key="test-key")
+        driver = AsyncOpenAIDriver(api_key="test-key", model="gpt-4o-mini")
         with patch.object(driver, "_calculate_cost", return_value=0.001):
             result = await driver.generate("test prompt", {})
 

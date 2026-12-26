@@ -296,6 +296,45 @@ class TestPrepareMessagesGoogle:
 
 
 class TestPrepareMessagesOllama:
+    def test_replayed_tool_calls_restore_objects_without_changing_history(self):
+        from copy import deepcopy
+
+        from prompture.drivers.vision_helpers import _prepare_ollama_vision_messages
+
+        calls = [
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "run", "arguments": '{"name":"score","args":{"x":21,"ready":true}}'},
+            },
+            {"id": "c2", "function": {"name": "lookup", "arguments": {"tags": ["a", "b"]}}},
+        ]
+        messages = [
+            {"role": "assistant", "content": "", "tool_calls": calls},
+            {"role": "tool", "tool_call_id": "c1", "content": '{"result":42}'},
+        ]
+        original = deepcopy(messages)
+        result = _prepare_ollama_vision_messages(messages)
+        assert result[0]["tool_calls"][0] == {
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "run", "arguments": {"name": "score", "args": {"x": 21, "ready": True}}},
+        }
+        assert result[0]["tool_calls"][1] == calls[1]
+        assert result[1] == original[1]
+        assert messages == original
+        assert _prepare_ollama_vision_messages(result) == result
+
+    @pytest.mark.parametrize("arguments", ["", '{"x":', "null", "[]", "42"])
+    def test_invalid_tool_arguments_become_empty_objects(self, arguments):
+        from prompture.drivers.vision_helpers import _prepare_ollama_vision_messages
+
+        call = {"function": {"name": "f", "arguments": arguments}}
+        messages = [{"role": "assistant", "content": None, "tool_calls": [call]}]
+        result = _prepare_ollama_vision_messages(messages)
+        assert result[0]["tool_calls"][0]["function"]["arguments"] == {}
+        assert call["function"]["arguments"] == arguments
+
     def test_separates_images_field(self):
         from prompture.drivers.vision_helpers import _prepare_ollama_vision_messages
 

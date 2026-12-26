@@ -29,9 +29,21 @@ def requested_effort(options: dict[str, Any] | None) -> str | None:
     return str(value) if value else None
 
 
+def gpt_temperature_allowed(model: str, request: dict[str, Any]) -> bool:
+    """GPT-5.1, 5.2 and 5.4 allow sampling only at the default effort of none.
+
+    Check the resolved wire fields so provider-specific effort takes precedence.
+    Other models use their normal capability flag.
+    """
+    if model.removeprefix("openai/") not in {"gpt-5.1", "gpt-5.2", "gpt-5.4"}:
+        return True
+    reasoning = request.get("reasoning") or {}
+    return request.get("reasoning_effort", reasoning.get("effort")) in (None, "none")
+
+
 def google_thinking_level(effort: str, model: str = "") -> str:
     """Map effort without sending unsupported levels to older Gemini models."""
-    if model.removeprefix("models/") == "gemini-4-argon" and effort == "medium":
+    if model.removeprefix("models/") in {"gemini-4-argon", "gemini-4-carbon"} and effort == "medium":
         return "medium"
     return "low" if effort in ("none", "minimal", "low", "medium") else "high"
 

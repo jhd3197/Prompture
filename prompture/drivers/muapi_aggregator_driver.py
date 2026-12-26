@@ -17,6 +17,7 @@ payload builders — the template to clone for Replicate / Novita / PiAPI.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from typing import Any
 
 from ..infra.cost_mixin import ImageCostMixin, VideoCostMixin
@@ -27,6 +28,7 @@ from .aggregator_base import (
     AggregatorVideoDriver,
     extract_media_urls,
 )
+from .img_gen_base import edit_images_list
 
 _DEFAULT_BASE = "https://api.muapi.ai"
 _DEFAULT_IMAGE_MODEL = "nano-banana"
@@ -35,6 +37,17 @@ _DEFAULT_LIPSYNC_MODEL = "infinite-talk"
 _DEFAULT_MUSIC_MODEL = "suno-create-music"
 
 _IMAGE_KEYS = (
+    "background",
+    "size",
+    "enable_web_search",
+    "video_url",
+    "mask_url",
+    "objects",
+    "layer_prompts",
+    "num_layers",
+    "placement",
+    "marked_image_url",
+    "output_format",
     "aspect_ratio",
     "resolution",
     "quality",
@@ -115,6 +128,27 @@ class MuapiImageGenDriver(ImageCostMixin, _MuapiMixin, AggregatorImageDriver):
     """Image generation + i2i editing via the Muapi aggregator."""
 
     IMAGE_PRICING: dict[str, dict[str, float]] = {}
+
+    @property
+    def max_edit_images(self) -> int:
+        return 14 if self.model in {"nano-banana-3", "nano-banana-3-edit"} else 1
+
+    def edit_image(
+        self, image: bytes | Sequence[bytes], prompt: str, options: dict[str, Any], *, mask: bytes | None = None
+    ) -> dict[str, Any]:
+        if options.get("model", self.model) not in {"nano-banana-3", "nano-banana-3-edit"}:
+            return super().edit_image(image, prompt, options, mask=mask)
+        from ._nano_banana import binary_mask
+
+        self._require_key()
+        inputs = edit_images_list(image, 13 if mask else 14)
+        prepared = {**options, "model": "nano-banana-3-edit"}
+        if mask is not None:
+            if any(options.get(key, "auto") != "auto" for key in ("size", "background")) or options.get("video_url"):
+                raise ValueError("Masked edits require automatic size and background and cannot take video input")
+            prepared["mask_url"] = self.upload_file(binary_mask(mask, inputs[0]), filename="mask.png")
+        prepared["images_list"] = [self.upload_file(source, filename="input.png") for source in inputs]
+        return self.generate_image(prompt, prepared)
 
 
 class MuapiVideoGenDriver(VideoCostMixin, _MuapiMixin, AggregatorVideoDriver):

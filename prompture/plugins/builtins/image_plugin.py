@@ -15,7 +15,7 @@ class ImagePlugin(ProviderPlugin):
         descs: list[ProviderDescriptor] = []
 
         # Stability AI
-        stab_kw = {"api_key": "stability_api_key", "endpoint": "stability_endpoint"}
+        stab_kw = {"comfy_api_key": "comfy_api_key", "api_key": "stability_api_key", "endpoint": "stability_endpoint"}
         descs.append(
             ProviderDescriptor(
                 name="stability",
@@ -30,7 +30,7 @@ class ImagePlugin(ProviderPlugin):
                     "stable-image-core",
                 ),
                 display_name="Stability AI",
-                is_configured_check="stability_api_key",
+                is_configured_check="comfy_api_key",
             )
         )
 

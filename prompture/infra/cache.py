@@ -6,6 +6,7 @@ identical LLM calls can be served from cache.  Disabled by default.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import sqlite3
@@ -139,14 +140,14 @@ class MemoryCacheBackend(CacheBackend):
                 return None
             # Move to end (most-recently used)
             self._data.move_to_end(key)
-            return entry[0]
+            return copy.deepcopy(entry[0])
 
     def set(self, key: str, value: Any, ttl: int | None = None) -> None:
         expires_at = (time.time() + ttl) if ttl else None
         with self._lock:
             if key in self._data:
                 self._data.move_to_end(key)
-            self._data[key] = (value, expires_at)
+            self._data[key] = (copy.deepcopy(value), expires_at)
             # Evict LRU entries
             while len(self._data) > self._maxsize:
                 self._data.popitem(last=False)

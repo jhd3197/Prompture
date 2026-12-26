@@ -889,14 +889,17 @@ def get_available_models(
     """
     ttl = cache_ttl if cache_ttl is not None else _DISCOVERY_CACHE_TTL
 
-    # Build cache key — include a hash of env-provided fields to avoid cross-bot pollution
-    mode = "grouped" if grouped else ("source" if include_source else str(include_capabilities))
-    if env is not None:
-        env_sig = tuple(sorted(k for k, v in vars(env).items() if v is not None))
-        env_hash = hashlib.md5(str(env_sig).encode(), usedforsecurity=False).hexdigest()[:8]
-        cache_key = f"models:{mode}:{verified_only}:env={env_hash}"
-    else:
-        cache_key = f"models:{mode}:{verified_only}"
+    # Include effective account and endpoint values, including settings inherited
+    # by partially specified environments. Never put raw values in keys or logs.
+    config = {f.name: _cfg_value(env, f.name, f.name.upper()) for f in dataclasses.fields(ProviderEnvironment)}
+    for desc in PROVIDER_DESCRIPTOR_MAP.values():
+        for _, attr, var in desc.list_models_kwargs:
+            config[attr] = _cfg_value(env, attr, var)
+        if desc.is_configured_check:
+            attr = desc.is_configured_check
+            config[attr] = _cfg_value(env, attr, attr.upper())
+    fingerprint = hashlib.sha256(json.dumps(config, sort_keys=True, default=str).encode()).hexdigest()
+    cache_key = f"models:{grouped}:{include_source}:{include_capabilities}:{verified_only}:{fingerprint}"
 
     if not force_refresh:
         cached = _discovery_cache.get(cache_key)
@@ -1283,26 +1286,34 @@ def get_available_image_gen_models(
     Returns:
         A sorted list of unique model strings (e.g. ``"openai/dall-e-3"``).
     """
-    from ..drivers.google_img_gen_driver import GoogleImageGenDriver
     from ..drivers.grok_img_gen_driver import GrokImageGenDriver
-    from ..drivers.openai_img_gen_driver import OpenAIImageGenDriver
     from ..drivers.stability_img_gen_driver import StabilityImageGenDriver
 
     available: set[str] = set()
 
     # OpenAI image gen models (requires openai_api_key)
     if _cfg_value(env, "openai_api_key", "OPENAI_API_KEY"):
-        for model_id in OpenAIImageGenDriver.IMAGE_PRICING:
+        for model_id in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2"):
             available.add(f"openai/{model_id}")
 
     # Google image gen models (requires google_api_key)
     if _cfg_value(env, "google_api_key", "GOOGLE_API_KEY"):
-        for model_id in GoogleImageGenDriver.IMAGE_PRICING:
-            available.add(f"google/{model_id}")
+        available.add("google/gemini-nano-banana-3")
+
+    if _cfg_value(env, "fal_api_key", "FAL_API_KEY") or _cfg_value(env, "fal_key", "FAL_KEY"):
+        from ..drivers.fal_img_gen_driver import FalImageGenDriver
+
+        available.update(f"fal/{model}" for model in FalImageGenDriver.KNOWN_MODELS)
+    if _cfg_value(env, "muapi_api_key", "MUAPI_API_KEY"):
+        from ..drivers.media_capabilities import get_models_by_modality
+
+        available.update(model for model in get_models_by_modality("image") if model.startswith("muapi/"))
 
     # Stability AI image gen models
     stability_key = _cfg_value(env, "stability_api_key", "STABILITY_API_KEY")
-    if stability_key:
+    if _cfg_value(env, "comfy_api_key", "COMFY_API_KEY") or (
+        stability_key and _cfg_value(env, "stability_endpoint", "STABILITY_ENDPOINT")
+    ):
         for model_id in StabilityImageGenDriver.IMAGE_PRICING:
             available.add(f"stability/{model_id}")
 
@@ -1474,6 +1485,24 @@ def get_image_model_controls(model_str: str) -> dict:
     """
     provider, _, _model_id = model_str.partition("/")
     size_param = _IMG_SIZE_PARAM.get(provider.lower(), "size")
+    if _model_id == "gemini-nano-banana-3" and provider.lower() in {
+        "google",
+        "gemini",
+        "vertex",
+        "vertexai",
+        "vertex_ai",
+        "google_vertexai",
+    }:
+        return {
+            "size_param": "aspect_ratio",
+            "max_n": 1,
+            "sizes": [
+                {"label": label, "ratio": ratio, "value": ratio}
+                for label, ratio in (("Square", "1:1"), ("Landscape", "16:9"), ("Portrait", "9:16"))
+            ],
+            "resolutions": ["1K", "2K", "4K", "8K"],
+            "thinking_levels": ["minimal", "medium", "high"],
+        }
     cls = _img_gen_driver_class(provider)
 
     fallback = {
@@ -1486,6 +1515,10 @@ def get_image_model_controls(model_str: str) -> dict:
 
     raw_sizes = list(getattr(cls, "supported_sizes", []) or [])
     max_n = int(getattr(cls, "max_images", 1) or 1)
+    if provider == "openai" and _model_id.startswith("gpt-image-2.6-"):
+        raw_sizes = ["1024x1024", "1536x1024", "1024x1536"]
+    if provider == "runway" and _model_id == "nano_banana_3":
+        raw_sizes, max_n = ["1024:1024", "1344:756", "756:1344"], 4
     if not getattr(cls, "supports_size_variants", True):
         raw_sizes = raw_sizes[:1]
 

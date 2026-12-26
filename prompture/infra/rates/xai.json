@@ -13,9 +13,11 @@
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.3",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4.20-0309-reasoning": {
     "supports_temperature": true,
@@ -23,7 +25,7 @@
     "supports_structured_output": true,
     "supports_vision": true,
     "is_reasoning": true,
-    "context_window": 2000000,
+    "context_window": 1000000,
     "max_output_tokens": 30000,
     "modalities_input": ["text", "image"],
     "modalities_output": ["text"],
@@ -31,9 +33,11 @@
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.20-reasoning",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4.20-0309-non-reasoning": {
     "supports_temperature": true,
@@ -41,7 +45,7 @@
     "supports_structured_output": true,
     "supports_vision": true,
     "is_reasoning": false,
-    "context_window": 2000000,
+    "context_window": 1000000,
     "max_output_tokens": 30000,
     "modalities_input": ["text", "image"],
     "modalities_output": ["text"],
@@ -49,27 +53,32 @@
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.20-non-reasoning",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4.20-multi-agent-0309": {
     "supports_temperature": true,
-    "supports_tool_use": true,
+    "supports_tool_use": false,
     "supports_structured_output": true,
     "supports_vision": true,
     "is_reasoning": true,
-    "context_window": 2000000,
+    "context_window": 1000000,
     "max_output_tokens": 30000,
     "modalities_input": ["text", "image"],
     "modalities_output": ["text"],
+    "prefer_local": ["supports_tool_use"],
     "api_type": "openai-compatible",
     "tokens_param": "max_tokens",
     "cost": {
       "input": 1.25,
-      "output": 2.50,
-      "cache_read": 0.25
-    }
+      "output": 2.5,
+      "cache_read": 0.2
+    },
+    "pricing_source": "https://docs.x.ai/developers/models/grok-4.20-multi-agent",
+    "pricing_verified_at": "2026-12-21"
   },
   "grok-4-1-fast-reasoning": {
     "supports_temperature": true,

@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from ..infra.cost_mixin import CostMixin, prepare_strict_schema
-from ._effort import apply_effort
+from ._effort import apply_effort, gpt_temperature_allowed
 from ._openai_chat import AsyncOpenAIChatTools, AsyncOpenAIChatToolStream, get_chat_profile
 from .async_base import AsyncDriver
 from .openrouter_driver import OpenRouterDriver
@@ -81,7 +81,7 @@ class AsyncOpenRouterDriver(AsyncOpenAIChatTools, AsyncOpenAIChatToolStream, Cos
         data[tokens_param] = opts.get("max_tokens", 512)
         apply_effort(data, opts, "openrouter")
 
-        if supports_temperature and "temperature" in opts:
+        if supports_temperature and "temperature" in opts and gpt_temperature_allowed(model, data):
             data["temperature"] = opts["temperature"]
 
         # Native JSON mode support
@@ -181,7 +181,7 @@ class AsyncOpenRouterDriver(AsyncOpenAIChatTools, AsyncOpenAIChatToolStream, Cos
         data[tokens_param] = opts.get("max_tokens", 512)
         apply_effort(data, opts, "openrouter")
 
-        if supports_temperature and "temperature" in opts:
+        if supports_temperature and "temperature" in opts and gpt_temperature_allowed(model, data):
             data["temperature"] = opts["temperature"]
 
         full_text = ""

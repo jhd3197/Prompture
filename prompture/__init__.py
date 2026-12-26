@@ -84,7 +84,7 @@ from .imaging import *
 from .infra import *
 from .infra.credentials import CredentialStore, CredentialStoreError, get_config_value
 from .infra.environment import EnvironmentInfo, detect_environment
-from .infra.media_pricing import estimate_media_cost, get_media_rate, register_media_rate
+from .infra.media_pricing import estimate_media_cost, get_media_rate, quote_media_cost, register_media_rate
 from .infra.updates import UpdateInfo, check_for_update
 from .ingestion import *
 from .integrations import *
