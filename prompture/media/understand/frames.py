@@ -37,6 +37,7 @@ from ...capabilities.probe import probe_env
 from ..image import ImageContent
 from ..video import VideoContent
 from .errors import MediaProcessingError, MediaToolMissingError
+from .faint_cuts import FRAME_H, FRAME_W, PICTURE_HEIGHT, FaintScores
 from .ffmpeg import run_media_command, tool_path
 
 #: ffmpeg scene score above which a frame starts a new shot.
@@ -303,6 +304,53 @@ class ShotDetectionCancelled(MediaProcessingError):
     """``cancel`` was set while shot detection ran."""
 
 
+def _kill(proc: subprocess.Popen[bytes]) -> None:
+    """Stop an ffmpeg pass and whatever it started. On Windows the ffmpeg on PATH is
+    often a launcher (Chocolatey, Scoop) that runs the real one: killing only the
+    launcher leaves the real one reading the film, with cuts.txt open."""
+    if os.name == "nt":
+        taskkill = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
+        with contextlib.suppress(Exception):  # best effort: the plain kill below still runs
+            subprocess.run(  # nosec B603 - fixed argv, no shell
+                [taskkill, "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=10, check=False
+            )
+    proc.kill()
+    proc.wait()
+
+
+def _wait(
+    proc: subprocess.Popen[bytes],
+    readers: Sequence[threading.Thread],
+    timeout: float,
+    cancel: Any,
+    progress: Callable[[float], None] | None,
+    position: Callable[[], float],
+) -> None:
+    """Wait for an ffmpeg pass, reporting its position; stop it on cancel or timeout."""
+    waited = 0.0
+    try:
+        while proc.poll() is None:
+            try:
+                proc.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                waited += 0.5
+                if progress is not None:
+                    progress(position())
+                if cancel is not None and cancel.is_set():
+                    raise ShotDetectionCancelled("shot detection was cancelled") from None
+                if waited >= timeout:
+                    raise MediaProcessingError(f"shot detection timed out after {timeout:g}s") from None
+    finally:
+        # Whatever stops the wait (cancel, timeout, or an exception from the
+        # progress callback), ffmpeg must be gone before the temp folder is
+        # removed: on Windows it still holds cuts.txt open otherwise.
+        if proc.poll() is None:
+            _kill(proc)
+        # The pipes end when the last process holding them is gone.
+        for r in readers:
+            r.join(timeout=10)
+
+
 def _ffmpeg_cuts(
     path: str,
     start: float | None,
@@ -367,28 +415,7 @@ def _ffmpeg_cuts(
         ]
         for r in readers:
             r.start()
-        waited = 0.0
-        try:
-            while proc.poll() is None:
-                try:
-                    proc.wait(timeout=0.5)
-                except subprocess.TimeoutExpired:
-                    waited += 0.5
-                    if progress is not None:
-                        progress(seen[0] + (start or 0.0))
-                    if cancel is not None and cancel.is_set():
-                        raise ShotDetectionCancelled("shot detection was cancelled") from None
-                    if waited >= timeout:
-                        raise MediaProcessingError(f"shot detection timed out after {timeout:g}s") from None
-        finally:
-            # Whatever stops the wait (cancel, timeout, or an exception from the
-            # progress callback), ffmpeg must be gone before the temp folder is
-            # removed: on Windows it still holds cuts.txt open otherwise.
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-        for r in readers:
-            r.join(timeout=5)
+        _wait(proc, readers, timeout, cancel, progress, lambda: seen[0] + (start or 0.0))
         err = b"".join(errs)
         if proc.returncode:
             raise MediaProcessingError("ffmpeg shot detection failed: " + err.decode("utf-8", errors="replace")[-400:])
@@ -403,6 +430,104 @@ def _ffmpeg_cuts(
             cuts.append(pending + (start or 0.0))
             pending = None
     return cuts
+
+
+_FRAME_LINE = re.compile(rb"^frame:(\d+)\s+pts:\S+\s+pts_time:([\d.]+)")
+_SCORE_LINE = re.compile(rb"^lavfi\.scene_score=([\d.]+)")
+
+
+def _ffmpeg_cuts_faint(
+    path: str,
+    start: float | None,
+    end: float | None,
+    threshold: float,
+    height: int,
+    timeout: float,
+    cancel: Any = None,
+    progress: Callable[[float], None] | None = None,
+    hwaccel: str | None = None,
+    *,
+    faint: float,
+    min_shot: float,
+) -> list[float]:
+    """Like :func:`_ffmpeg_cuts`, also accepting faint cuts (see :mod:`.faint_cuts`).
+
+    One pass gives both things needed: every frame's score on stderr and a tiny
+    grey copy of every frame on stdout.
+    """
+    argv = [tool_path("ffmpeg"), "-v", "error", "-nostdin", "-nostats"]
+    if hwaccel:
+        argv += ["-hwaccel", hwaccel]
+    if start:
+        argv += ["-ss", f"{start:.3f}"]
+    argv += ["-i", path]
+    if end is not None:
+        argv += ["-t", f"{max(0.0, end - (start or 0.0)):.3f}"]
+    argv += [
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        # gte(scene, 0) keeps every frame and still has it scored. Renumbering the
+        # frames at a fixed rate afterwards stops ffmpeg from repeating or dropping
+        # any, so the n-th frame on stdout is the n-th score.
+        f"scale=-2:{int(height)},select='gte(scene\\,0)',metadata=print:file='pipe\\:2',"
+        f"crop=iw:ih*{PICTURE_HEIGHT},scale={FRAME_W}:{FRAME_H}:flags=area,format=gray,"
+        "settb=1/24,setpts=N,fps=24",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+    ]
+    proc = subprocess.Popen(  # nosec B603 - argv list, no shell
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=probe_env(),
+        stdin=subprocess.DEVNULL,
+    )
+    found = FaintScores(faint, threshold)
+    seen = [0.0]
+    errs: list[bytes] = []
+    failed: list[BaseException] = []
+
+    def read_frames() -> None:
+        size = FRAME_W * FRAME_H
+        try:
+            while proc.stdout and len(frame := proc.stdout.read(size)) == size:
+                found.add_frame(frame)
+        except Exception as exc:
+            failed.append(exc)
+            _kill(proc)  # nobody empties the pipe any more
+
+    def read_scores() -> None:
+        number, at = -1, 0.0
+        for raw in iter(proc.stderr.readline, b"") if proc.stderr else []:
+            if m := _FRAME_LINE.match(raw):
+                number, at = int(m.group(1)), float(m.group(2))
+            elif m := _SCORE_LINE.match(raw):
+                if number >= 0:
+                    found.scores[number] = (at, float(m.group(1)))
+                    seen[0] = at
+                number = -1
+            else:
+                errs.append(raw)
+                del errs[:-20]
+
+    readers = [
+        threading.Thread(target=read_frames, daemon=True),
+        threading.Thread(target=read_scores, daemon=True),
+    ]
+    for r in readers:
+        r.start()
+    _wait(proc, readers, timeout, cancel, progress, lambda: seen[0] + (start or 0.0))
+    if failed:
+        raise MediaProcessingError(f"shot detection failed: {failed[0]}") from failed[0]
+    if proc.returncode:
+        raise MediaProcessingError(
+            "ffmpeg shot detection failed: " + b"".join(errs).decode("utf-8", errors="replace")[-400:]
+        )
+    found.compare(finished=True)
+    return [t + (start or 0.0) for t in found.cuts(min_shot)]
 
 
 def _pyscenedetect_cuts(path: str, start: float | None, end: float | None) -> list[float]:
@@ -431,6 +556,7 @@ def detect_shots(
     progress: Callable[[float], None] | None = None,
     workers: int = 1,
     hwaccel: str | None = None,
+    faint_threshold: float | None = None,
 ) -> list[Shot]:
     """Split a video (or ``[start, end]`` of it) into shots at camera cuts.
 
@@ -452,6 +578,11 @@ def detect_shots(
             when one decoder can't use every core, as with AV1 through libaom.
         hwaccel: An ffmpeg ``-hwaccel`` method ("auto", "cuda", "d3d11va"...) to
             decode on the GPU. A pass that fails with it runs again without.
+        faint_threshold: Also take scores from here up to *threshold* as cuts when
+            they stand out from the frames around them and the picture really changed
+            (not a flash or fast motion). Cuts between dark shots score low, most of
+            all in HDR video; 0.03 finds them. None: only *threshold* counts. Not
+            used by PySceneDetect.
     """
     src = os.fspath(path)
     use_psd = method == "pyscenedetect"
@@ -469,13 +600,15 @@ def detect_shots(
     span = (hi - lo) if hi is not None else None
     if timeout is None:
         timeout = max(MIN_SHOT_TIMEOUT, SHOT_TIME_FACTOR * span) if span else MIN_SHOT_TIMEOUT
+    faint = faint_threshold if faint_threshold is not None and faint_threshold < threshold else None
     if use_psd:
         cuts = _pyscenedetect_cuts(src, start, end)
     elif workers > 1 and span and span >= 2 * MIN_PIECE:
         cuts = _ffmpeg_cuts_pieces(src, lo, lo + span, threshold, height, timeout, cancel, progress,
-                                   min(int(workers), int(span // MIN_PIECE)), hwaccel)
+                                   min(int(workers), int(span // MIN_PIECE)), hwaccel, faint, min_shot)
     else:
-        cuts = _ffmpeg_cuts_retry(src, start, end, threshold, height, timeout, cancel, progress, hwaccel)
+        cuts = _ffmpeg_cuts_retry(src, start, end, threshold, height, timeout, cancel, progress, hwaccel,
+                                  faint, min_shot)
     if hi is None:
         hi = (max(cuts) + 1.0) if cuts else lo + 1.0
     bounds = [lo]
@@ -496,16 +629,25 @@ def _ffmpeg_cuts_retry(
     cancel: Any,
     progress: Callable[[float], None] | None,
     hwaccel: str | None,
+    faint: float | None = None,
+    min_shot: float = MIN_SHOT,
 ) -> list[float]:
     """One ffmpeg pass; with *hwaccel*, a failed pass runs again in software."""
+
+    def run(hw: str | None) -> list[float]:
+        if faint is None:
+            return _ffmpeg_cuts(path, start, end, threshold, height, timeout, cancel, progress, hw)
+        return _ffmpeg_cuts_faint(path, start, end, threshold, height, timeout, cancel, progress, hw,
+                                  faint=faint, min_shot=min_shot)
+
     if hwaccel:
         try:
-            return _ffmpeg_cuts(path, start, end, threshold, height, timeout, cancel, progress, hwaccel)
+            return run(hwaccel)
         except ShotDetectionCancelled:
             raise
         except MediaProcessingError:
             pass
-    return _ffmpeg_cuts(path, start, end, threshold, height, timeout, cancel, progress)
+    return run(None)
 
 
 def _ffmpeg_cuts_pieces(
@@ -519,6 +661,8 @@ def _ffmpeg_cuts_pieces(
     progress: Callable[[float], None] | None,
     workers: int,
     hwaccel: str | None,
+    faint: float | None = None,
+    min_shot: float = MIN_SHOT,
 ) -> list[float]:
     """Cuts in [lo, hi] from *workers* ffmpeg passes run side by side, one per piece.
     Each piece but the first starts PIECE_OVERLAP early; a cut found twice in an
@@ -549,7 +693,7 @@ def _ffmpeg_cuts_pieces(
                 progress(lo + total)
 
         try:
-            return _ffmpeg_cuts_retry(path, a0, b, threshold, height, timeout, either, seen, hwaccel)
+            return _ffmpeg_cuts_retry(path, a0, b, threshold, height, timeout, either, seen, hwaccel, faint, min_shot)
         except BaseException:
             stop.set()
             raise
