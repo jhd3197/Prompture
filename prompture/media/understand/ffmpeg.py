@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ...capabilities.probe import ProbeResult, cached_probe, probe_env
+from ...capabilities.process import run_program
 from ...security.redaction import scrub_secrets
 from .errors import MediaProcessingError, MediaToolMissingError
 
@@ -69,14 +70,7 @@ def run_media_command(argv: Sequence[str], *, timeout: float, what: str) -> subp
         what: Short label for error messages (``"ffmpeg transcode"``).
     """
     try:
-        proc = subprocess.run(  # nosec B603 - argv list, no shell
-            list(argv),
-            capture_output=True,
-            timeout=timeout,
-            env=probe_env(),
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        proc = run_program(argv, timeout=timeout, env=probe_env(), stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
         raise MediaProcessingError(f"{what} timed out after {timeout:g}s") from exc
     except OSError as exc:

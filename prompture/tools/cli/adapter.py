@@ -44,6 +44,7 @@ from typing import Any, Literal
 from ...agents.tools_schema import ToolDefinition
 from ...capabilities.health import HealthStatus
 from ...capabilities.probe import cached_probe, install_hint, probe_command, probe_env
+from ...capabilities.process import kill_program
 from ...security.redaction import scrub_secrets
 
 logger = logging.getLogger("prompture.tools.cli")
@@ -443,7 +444,7 @@ def run_process(
 
     def _kill() -> None:
         with contextlib.suppress(OSError):
-            proc.kill()
+            kill_program(proc)
 
     def _pump(stream: Any, buf: bytearray, cap: int, is_stdout: bool) -> None:
         try:

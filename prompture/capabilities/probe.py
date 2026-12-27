@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from ..security.redaction import scrub_secrets
+from .process import run_program
 
 ProbeStatus = Literal["ok", "missing", "broken", "timeout", "error"]
 
@@ -136,14 +137,7 @@ def probe_command(
     for _ in range(attempts):
         start = time.monotonic()
         try:
-            proc = subprocess.run(  # nosec B603 - argv list, no shell
-                [path, *args],
-                capture_output=True,
-                timeout=timeout,
-                env=child_env,
-                stdin=subprocess.DEVNULL,
-                check=False,
-            )
+            proc = run_program([path, *args], timeout=timeout, env=child_env, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             last = ProbeResult(
                 "timeout",

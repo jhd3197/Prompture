@@ -18,6 +18,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal, overload
 
+from ..capabilities.process import run_program
 from ..drivers.provider_descriptors import PROVIDER_DESCRIPTOR_MAP, ProviderDescriptor, _resolve_cls
 from .cache import MemoryCacheBackend
 from .coding_agent_specs import CODING_AGENT_SPECS, get_spec
@@ -263,13 +264,7 @@ def _npm_global_prefixes_cached() -> tuple[Path, ...]:
     prefixes: list[Path] = []
     for npm_binary in _resolved_paths_for_binary("npm"):
         try:
-            completed = subprocess.run(
-                [npm_binary, "prefix", "-g"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-                check=False,
-            )
+            completed = run_program([npm_binary, "prefix", "-g"], text=True, timeout=2)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if completed.returncode != 0:
@@ -554,13 +549,7 @@ def verify_coding_agent_binary(
 ) -> tuple[bool, str | None]:
     """Run a lightweight health check for a resolved coding-agent binary."""
     try:
-        completed = subprocess.run(
-            [binary, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        completed = run_program([binary, "--version"], text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, f"{agent_id} health check timed out after {timeout}s"
     except OSError as exc:
@@ -581,13 +570,7 @@ def verify_coding_agent_executable(
 ) -> tuple[bool, str | None]:
     """Run a lightweight health check for a candidate executable."""
     try:
-        completed = subprocess.run(
-            [*executable.argv, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        completed = run_program([*executable.argv, "--version"], text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, f"{agent_id} health check timed out after {timeout}s"
     except OSError as exc:

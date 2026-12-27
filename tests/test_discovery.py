@@ -142,7 +142,7 @@ class TestCodingAgentDiscovery:
         assert candidates[0].source == "windows-cmd"
         assert candidates[0].argv == (cmd, "/d", "/s", "/c", "C:\\tools\\gemini.cmd")
 
-    @patch("prompture.infra.discovery.subprocess.run")
+    @patch("prompture.infra.discovery.run_program")
     @patch("prompture.infra.discovery.shutil.which")
     def test_verify_marks_working_cli_healthy(self, mock_which, mock_run):
         """verify=True records a successful health check."""
@@ -162,7 +162,7 @@ class TestCodingAgentDiscovery:
         assert by_id["codex"].healthy is True
         assert by_id["codex"].error is None
 
-    @patch("prompture.infra.discovery.subprocess.run")
+    @patch("prompture.infra.discovery.run_program")
     @patch("prompture.infra.discovery.shutil.which")
     def test_verify_marks_broken_cli_unavailable(self, mock_which, mock_run):
         """A resolved PATH shim is unavailable when the health check fails."""
@@ -182,7 +182,7 @@ class TestCodingAgentDiscovery:
         assert by_id["gemini"].healthy is False
         assert by_id["gemini"].error == "node: not found"
 
-    @patch("prompture.infra.discovery.subprocess.run")
+    @patch("prompture.infra.discovery.run_program")
     @patch("prompture.infra.discovery.shutil.which")
     def test_verify_include_unavailable_false_omits_broken_cli(self, mock_which, mock_run):
         """include_unavailable=False returns only health-checked usable CLIs."""
@@ -241,7 +241,7 @@ class TestCodingAgentDiscovery:
             for candidate in candidates
         )
 
-    @patch("prompture.infra.discovery.subprocess.run")
+    @patch("prompture.infra.discovery.run_program")
     @patch("prompture.infra.discovery._resolved_paths_for_binary")
     def test_resolve_coding_agent_executable_picks_first_healthy_candidate(self, mock_paths, mock_run, tmp_path):
         """Verified resolution skips a broken shim and returns a healthy fallback."""
