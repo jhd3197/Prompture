@@ -310,7 +310,7 @@ class TestStructuredOutput:
         assert "--json" in command.argv
         assert command.argv[-1] == "do a thing"
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -368,7 +368,7 @@ class TestStructuredOutput:
         types = [e.type for e in result.events]
         assert types == ["system", "message", "tool_call", "done"]
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -393,7 +393,7 @@ class TestStructuredOutput:
 class TestCodingAgentRunner:
     """Tests for running coding-agent commands without invoking real CLIs."""
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/codex"),
@@ -415,7 +415,7 @@ class TestCodingAgentRunner:
         assert result.returncode == 0
         mock_run.assert_called_once()
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=(
@@ -433,7 +433,7 @@ class TestCodingAgentRunner:
         assert result.output == "gemini CLI health check failed: node: not found"
         mock_run.assert_not_called()
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/codex"),
@@ -600,6 +600,7 @@ class TestStreaming:
                 return b""
 
         class _HungProc:
+            pid = -1  # no such process
             stdout = _HungStdout()
             stderr = None
             returncode = None
@@ -761,7 +762,7 @@ class TestSettingsAgentPaths:
 class TestSessionCapture:
     """Tests for recording coding-agent runs into UsageSession."""
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -813,7 +814,7 @@ class TestSessionCapture:
         # Per-model bucket uses the namespaced driver key.
         assert any(k.startswith("coding-agent/claude") for k in sess.summary()["per_model"])
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -839,7 +840,7 @@ class TestSessionCapture:
         assert sess.call_count == 0
         assert sess.cost == 0.0
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -867,7 +868,7 @@ class TestSessionCapture:
 
 
 class TestAskedQuestionProperty:
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -911,7 +912,7 @@ class TestAskedQuestionProperty:
         assert q.type == "question"
         assert q.choices == ("Foo", "Bar")
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -975,7 +976,7 @@ class TestSessionContinuity:
         # codex exec resume <id> ...
         assert command.argv[1:4] == ["exec", "resume", "sess-xyz"]
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),
@@ -1003,7 +1004,7 @@ class TestSessionContinuity:
 
         assert result.session_id == "captured-1"
 
-    @patch("prompture.infra.coding_agents.subprocess.run")
+    @patch("prompture.infra.coding_agents.run_program")
     @patch(
         "prompture.infra.coding_agents.resolve_coding_agent_executable",
         return_value=_executable("/usr/local/bin/claude"),

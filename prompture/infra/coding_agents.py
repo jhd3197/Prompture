@@ -7,11 +7,13 @@ import contextlib
 import dataclasses
 import os
 import subprocess
+import sys
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
+from ..capabilities.process import kill_tree, run_program
 from .coding_agent_events import CodingAgentEvent
 from .coding_agent_specs import CODING_AGENT_SPECS, get_spec
 from .discovery import (
@@ -390,15 +392,7 @@ def run_coding_agent(
 
     child_env = None if env is None else {**os.environ, **dict(env)}
     try:
-        completed = subprocess.run(
-            command.argv,
-            cwd=command.cwd,
-            env=child_env,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        completed = run_program(command.argv, cwd=command.cwd, env=child_env, text=True, timeout=timeout)
         stdout = completed.stdout or ""
         stderr = completed.stderr or ""
         timed_out = False
@@ -601,6 +595,8 @@ async def astream_coding_agent(
     finally:
         stderr_task.cancel()
         if proc.returncode is None:
+            if sys.platform == "win32":  # the agent behind npm's launcher; on a thread, as it takes a moment
+                await asyncio.to_thread(kill_tree, proc.pid)
             with contextlib.suppress(ProcessLookupError, OSError):
                 proc.terminate()
                 try:

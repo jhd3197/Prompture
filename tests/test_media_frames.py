@@ -165,6 +165,7 @@ def test_detect_shots_can_be_cancelled(monkeypatch):
     killed = []
 
     class Hung:
+        pid = -1  # no such process
         returncode = None
         stdout = None
         stderr = None

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from ...capabilities.probe import probe_env
+from ...capabilities.process import kill_program
 from ..image import ImageContent
 from ..video import VideoContent
 from .errors import MediaProcessingError, MediaToolMissingError
@@ -305,16 +306,8 @@ class ShotDetectionCancelled(MediaProcessingError):
 
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:
-    """Stop an ffmpeg pass and whatever it started. On Windows the ffmpeg on PATH is
-    often a launcher (Chocolatey, Scoop) that runs the real one: killing only the
-    launcher leaves the real one reading the film, with cuts.txt open."""
-    if os.name == "nt":
-        taskkill = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
-        with contextlib.suppress(Exception):  # best effort: the plain kill below still runs
-            subprocess.run(  # nosec B603 - fixed argv, no shell
-                [taskkill, "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=10, check=False
-            )
-    proc.kill()
+    """Stop an ffmpeg pass and wait until it is gone: until then it has cuts.txt open."""
+    kill_program(proc)
     proc.wait()
 
 

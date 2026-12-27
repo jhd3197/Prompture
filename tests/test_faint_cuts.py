@@ -82,6 +82,7 @@ def test_the_faint_pass_can_be_cancelled(monkeypatch):
     killed = []
 
     class Hung:
+        pid = -1  # no such process
         returncode = stdout = stderr = None
 
         def __init__(self, *a, **k):

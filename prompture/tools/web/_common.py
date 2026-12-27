@@ -23,6 +23,7 @@ import requests
 
 from ...capabilities.errors import BackendUnavailableError, CapabilityError
 from ...capabilities.probe import cached_probe, install_hint, probe_env
+from ...capabilities.process import run_program
 from ...infra.settings import settings
 from ...security.redaction import scrub_secrets
 
@@ -251,14 +252,7 @@ def run_command(argv: Sequence[str], *, timeout: float = 60.0, max_output: int =
     if path is None:
         raise BackendUnavailableError(f"`{argv[0]}` is not installed. {install_hint(argv[0])}")
     try:
-        proc = subprocess.run(  # nosec B603 - argv list, no shell
-            [path, *argv[1:]],
-            capture_output=True,
-            timeout=timeout,
-            env=probe_env(),
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        proc = run_program([path, *argv[1:]], timeout=timeout, env=probe_env(), stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
         raise CommandError(f"`{argv[0]}` timed out after {timeout:g}s") from exc
     except OSError as exc:

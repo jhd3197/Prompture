@@ -2,6 +2,7 @@
 
 * :mod:`.backends` — :class:`BackendChain` ordered failover with route records.
 * :mod:`.probe` — :func:`probe_command` real binary health probes.
+* :mod:`.process` — run and stop programs together with what they started.
 * :mod:`.health` — :class:`HealthStatus` and the capability registry doctor walks.
 * :mod:`.url_safety` — :func:`normalize_public_http_url` public-URL guard.
 * :mod:`.http` — :func:`safe_get` redirect-checked, size-capped GET.
