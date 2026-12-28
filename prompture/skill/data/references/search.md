@@ -4,7 +4,7 @@
 
 `web_search` tries keyed providers first and the keyless one last:
 
-`tavily` ▸ `exa` ▸ `serper` ▸ `brave` ▸ `jina` ▸ `searxng` ▸ `exa_mcp` (keyless)
+`tavily` ▸ `exa` ▸ `serper` ▸ `dataforseo` ▸ `brave` ▸ `jina` ▸ `searxng` ▸ `exa_mcp` (keyless)
 
 Unconfigured providers are skipped. Auth / quota / rate-limit errors move to
 the next provider immediately; timeouts and 5xx retry once, then move on.
@@ -16,6 +16,7 @@ their place after them); `providers=[...]` restricts to exactly those.
 | tavily | `TAVILY_API_KEY` |
 | exa | `EXA_API_KEY` |
 | serper | `SERPER_API_KEY` |
+| dataforseo | `DATAFORSEO_API_KEY` (`login:password`) |
 | brave | `BRAVE_SEARCH_API_KEY` |
 | jina | `JINA_API_KEY` |
 | searxng | `SEARXNG_ENDPOINT` (self-hosted, no key) |

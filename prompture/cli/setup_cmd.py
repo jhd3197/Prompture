@@ -209,6 +209,7 @@ _WEB_KEYS = (
     ("TAVILY_API_KEY", "Tavily"),
     ("BRAVE_SEARCH_API_KEY", "Brave Search"),
     ("SERPER_API_KEY", "Serper"),
+    ("DATAFORSEO_API_KEY", "DataForSEO login:password"),
     ("EXA_API_KEY", "Exa"),
 )
 
