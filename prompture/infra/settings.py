@@ -305,6 +305,7 @@ class Settings(BaseSettings):
     # Web search providers (used by prompture.tools.WebSearchTool)
     tavily_api_key: str | None = None
     serper_api_key: str | None = None
+    dataforseo_api_key: str | None = None  # login:password
     brave_search_api_key: str | None = None
     searxng_endpoint: str | None = None
     exa_api_key: str | None = None  # nosec B105

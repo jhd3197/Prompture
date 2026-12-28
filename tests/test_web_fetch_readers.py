@@ -145,6 +145,7 @@ def isolated(monkeypatch):
         "TAVILY_API_KEY",
         "EXA_API_KEY",
         "SERPER_API_KEY",
+        "DATAFORSEO_API_KEY",
         "BRAVE_SEARCH_API_KEY",
         "SEARXNG_ENDPOINT",
     ):

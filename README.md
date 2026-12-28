@@ -1453,7 +1453,7 @@ print(agent.run("What's new in LangChain this month?").output)
 ```
 
 `WebSearchTool(provider="serper")` pins a single provider (`tavily`, `exa`,
-`serper`, `brave`, `jina`, `searxng`, `exa_mcp`). Runnable example:
+`serper`, `dataforseo`, `brave`, `jina`, `searxng`, `exa_mcp`). Runnable example:
 `python examples/web_search_agent_example.py`.
 
 ### Deep Agents
@@ -2142,7 +2142,7 @@ agent = Agent("openai/gpt-4o", tools=["web:all"])
 
 | Capability | Chain (first available wins, failures move on) |
 |---|---|
-| `web_search` | `tavily` ▸ `exa` ▸ `serper` ▸ `brave` ▸ `jina` ▸ `searxng` ▸ `exa_mcp` (keyless) |
+| `web_search` | `tavily` ▸ `exa` ▸ `serper` ▸ `dataforseo` ▸ `brave` ▸ `jina` ▸ `searxng` ▸ `exa_mcp` (keyless) |
 | `web_fetch` | `jina_reader` (keyless) ▸ `direct` (safe GET + HTML to Markdown) |
 | `read_url` | YouTube, GitHub, Hacker News, arXiv, Wikipedia, AniList, podcasts, RSS/Atom readers ▸ `web_fetch` |
 | `search_platform` | YouTube (`yt-dlp`), GitHub, Hacker News (Algolia), arXiv |

@@ -4,17 +4,18 @@
 search backends. Keyed providers come first; the keyless Exa MCP endpoint is
 the floor, so search works with nothing configured:
 
-======== ======================== =========================================
-Name     Key                      Notes
-======== ======================== =========================================
-tavily   ``TAVILY_API_KEY``       AI-oriented snippets + synthesized answer
-exa      ``EXA_API_KEY``          REST ``/search`` with page contents
-serper   ``SERPER_API_KEY``       Google results
-brave    ``BRAVE_SEARCH_API_KEY`` Independent index
-jina     ``JINA_API_KEY``         ``s.jina.ai``
-searxng  ``SEARXNG_ENDPOINT``     Self-hosted metasearch
-exa_mcp  none                     Public Exa MCP endpoint (keyless floor)
-======== ======================== =========================================
+========== ======================== =========================================
+Name       Key                      Notes
+========== ======================== =========================================
+tavily     ``TAVILY_API_KEY``       AI-oriented snippets + synthesized answer
+exa        ``EXA_API_KEY``          REST ``/search`` with page contents
+serper     ``SERPER_API_KEY``       Google results
+dataforseo ``DATAFORSEO_API_KEY``   Google results (``login:password``)
+brave      ``BRAVE_SEARCH_API_KEY`` Independent index
+jina       ``JINA_API_KEY``         ``s.jina.ai``
+searxng    ``SEARXNG_ENDPOINT``     Self-hosted metasearch
+exa_mcp    none                     Public Exa MCP endpoint (keyless floor)
+========== ======================== =========================================
 
 ``PROMPTURE_SEARCH_PROVIDERS="brave,exa_mcp"`` moves the named backends to
 the front; ``providers=[...]`` restricts a single call. Auth, quota and
@@ -25,23 +26,27 @@ retry once first. Every :class:`SearchResponse` says which backend served it.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
+import math
 import re
 import threading
 import weakref
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import requests
 
 from ...capabilities.backends import BackendChain, BaseBackend
+from ...capabilities.errors import BackendUnavailableError, HTTPStatusError
 from ...capabilities.http import proxies_for
 from . import cache as web_cache
 from ._common import (
     API_USER_AGENT,
+    RequestRejectedError,
     clean_domain,
     config_value,
     dedupe_key,
@@ -56,7 +61,7 @@ from ._types import SearchResponse, SearchResult
 
 SEARCH_OVERRIDE_ENV = "PROMPTURE_SEARCH_PROVIDERS"
 EXA_MCP_URL = "https://mcp.exa.ai/mcp"
-DEFAULT_SEARCH_ORDER = ("tavily", "exa", "serper", "brave", "jina", "searxng", "exa_mcp")
+DEFAULT_SEARCH_ORDER = ("tavily", "exa", "serper", "dataforseo", "brave", "jina", "searxng", "exa_mcp")
 
 
 @dataclass
@@ -278,6 +283,141 @@ class SerperBackend(SearchBackend):
         ]
         answer_box = data.get("answerBox") or {}
         return SearchHits(results, answer_box.get("answer") or answer_box.get("snippet"))
+
+
+class DataForSEOBackend(SearchBackend):
+    """Google results from DataForSEO's live SERP endpoint.
+
+    The key is the API login and password as ``login:password``, or the Base64
+    of that pair (what the ``Authorization: Basic`` header carries).
+
+    Args:
+        location_code: DataForSEO location to search from (default: United States).
+        language_code: Interface language of the results page.
+        resolve_poisoned_results: Let DataForSEO detect and repair falsified
+            results. On by default, as in their API; it adds the price of one
+            results page to every search.
+
+    ``include_domains`` becomes ``site:`` operators, which DataForSEO bills at
+    five times the base price. ``exclude_domains`` is filtered locally instead,
+    so it costs nothing extra.
+    """
+
+    name = "dataforseo"
+    env_var = "DATAFORSEO_API_KEY"
+    settings_attr = "dataforseo_api_key"
+
+    url = "https://api.dataforseo.com/v3/serp/google/organic/live/advanced"
+    # A live search averages ~6s and is billed even if the caller hangs up, so
+    # the 10s default shared by the other backends is too short here.
+    min_timeout = 30.0
+
+    # Everything but 401/402/404/500 arrives as HTTP 200 with a code in the
+    # body. Map those to the HTTP status that ``classify_error`` understands.
+    _status_map = {
+        40100: 401,  # bad credentials
+        40101: 502,  # the search engine failed
+        40103: 502,  # task failed, resubmit
+        40104: 401,  # account not verified
+        40200: 402,
+        40201: 403,  # account paused
+        40202: 429,
+        40203: 402,  # the account's own daily cost limit
+        40205: 429,
+        40206: 429,
+        40207: 403,  # IP not on the whitelist
+        40209: 429,
+        40210: 402,
+    }
+
+    def __init__(
+        self,
+        *,
+        location_code: int = 2840,
+        language_code: str = "en",
+        resolve_poisoned_results: bool = True,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.location_code = location_code
+        self.language_code = language_code
+        self.resolve_poisoned_results = resolve_poisoned_results
+
+    def unavailable_hint(self) -> str | None:
+        return f"Set {self.env_var} to login:password"
+
+    def _authorization(self) -> str:
+        key = (self.key() or "").removeprefix("Basic ").strip()
+        if ":" in key:
+            return "Basic " + base64.b64encode(key.encode("utf-8")).decode("ascii")
+        try:
+            pair = base64.b64decode(key, validate=True)
+        except ValueError:
+            pair = b""
+        if b":" not in pair:
+            raise BackendUnavailableError(f"{self.env_var} must be login:password, or the Base64 of that pair")
+        return f"Basic {key}"
+
+    def _check(self, code: Any, message: Any) -> None:
+        """Raise when a DataForSEO status code (top level or per task) is an error."""
+        # 40102 = no results, 40106 = some pages missing: both are usable answers.
+        if not isinstance(code, int) or code < 40000 or code in (40102, 40106):
+            return
+        detail = f"{self.name} {code}: {message or 'no message'}"
+        status = self._status_map.get(code) or (500 if code >= 50000 else None)
+        if status is None:
+            raise RequestRejectedError(self.name, detail)
+        raise HTTPStatusError(detail, status_code=status)
+
+    def run(self, request: SearchRequest) -> SearchHits:
+        query = replace(request, exclude_domains=[]).query_with_operators()
+        task: dict[str, Any] = {
+            # The API URL-decodes the keyword, so a literal % or + must be escaped.
+            "keyword": query.replace("%", "%25").replace("+", "%2B"),
+            "location_code": self.location_code,
+            "language_code": self.language_code,
+            # Billed per page of 10.
+            "depth": max(1, math.ceil(request.max_results / 10)) * 10,
+            "resolve_poisoned_results": self.resolve_poisoned_results,
+        }
+        bucket = _recency_bucket(request.recency_days)
+        if bucket:
+            task["search_param"] = f"tbs=qdr:{bucket[0]}"
+        resp = self.session.post(
+            self.url,
+            json=[task],
+            headers={"Authorization": self._authorization(), "Content-Type": "application/json"},
+            timeout=max(self.timeout, self.min_timeout),
+            proxies=self.proxies,
+        )
+        raise_for_status(resp, self.name)
+        data = resp.json() or {}
+        self._check(data.get("status_code"), data.get("status_message"))
+
+        results: list[SearchResult] = []
+        answer: str | None = None
+        for done in data.get("tasks") or []:
+            self._check(done.get("status_code"), done.get("status_message"))
+            for page in done.get("result") or []:
+                for item in page.get("items") or []:
+                    kind = item.get("type")
+                    if kind == "answer_box":
+                        answer = answer or " ".join(str(t) for t in item.get("text") or []) or None
+                    elif kind == "featured_snippet":
+                        answer = answer or item.get("description")
+                    if kind not in ("organic", "featured_snippet"):
+                        continue
+                    # "2026-11-15 12:57:46 +00:00": drop the space so it parses as ISO.
+                    published = (item.get("timestamp") or "").replace(" +", "+") or None
+                    results.append(
+                        SearchResult(
+                            title=item.get("title") or "",
+                            url=item.get("url") or "",
+                            snippet=item.get("description") or "",
+                            extra={"position": item.get("rank_group"), "published_date": published},
+                        )
+                    )
+        return SearchHits(results, answer)
 
 
 class BraveBackend(SearchBackend):
@@ -519,6 +659,7 @@ SEARCH_BACKENDS: dict[str, type[SearchBackend]] = {
     "tavily": TavilyBackend,
     "exa": ExaBackend,
     "serper": SerperBackend,
+    "dataforseo": DataForSEOBackend,
     "brave": BraveBackend,
     "jina": JinaSearchBackend,
     "searxng": SearxngBackend,

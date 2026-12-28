@@ -6,6 +6,7 @@ Provides :class:`WebSearchTool` — a drop-in ``web_search`` tool on top of
 * **Tavily** — AI-friendly snippets + answer. ``TAVILY_API_KEY``
 * **Exa** — neural search with page contents. ``EXA_API_KEY``
 * **Serper** — Google Search API wrapper. ``SERPER_API_KEY``
+* **DataForSEO** — live Google results. ``DATAFORSEO_API_KEY`` (``login:password``)
 * **Brave Search** — independent index. ``BRAVE_SEARCH_API_KEY``
 * **Jina** — ``s.jina.ai``. ``JINA_API_KEY``
 * **SearXNG** — self-hosted metasearch (no key, set ``SEARXNG_ENDPOINT``)
@@ -60,6 +61,7 @@ _SETTINGS_ATTR = {
     "tavily": "tavily_api_key",
     "exa": "exa_api_key",
     "serper": "serper_api_key",
+    "dataforseo": "dataforseo_api_key",
     "brave": "brave_search_api_key",
     "jina": "jina_api_key",
     "searxng": "searxng_endpoint",
@@ -81,8 +83,8 @@ class WebSearchTool:
     """Build a ``web_search`` tool.
 
     Args:
-        provider: ``"tavily"``, ``"exa"``, ``"serper"``, ``"brave"``,
-            ``"jina"``, ``"searxng"`` or ``"exa_mcp"``. When ``None`` (the
+        provider: ``"tavily"``, ``"exa"``, ``"serper"``, ``"dataforseo"``,
+            ``"brave"``, ``"jina"``, ``"searxng"`` or ``"exa_mcp"``. When ``None`` (the
             default), every configured provider is tried in that order with
             failover, ending at the keyless ``exa_mcp``.
         api_key: Override the key for the selected provider. Falls back

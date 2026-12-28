@@ -6,6 +6,7 @@ No network: every HTTP call goes to a fake ``requests.Session``.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -146,6 +147,7 @@ KEY_ENV = (
     "TAVILY_API_KEY",
     "EXA_API_KEY",
     "SERPER_API_KEY",
+    "DATAFORSEO_API_KEY",
     "BRAVE_SEARCH_API_KEY",
     "JINA_API_KEY",
     "SEARXNG_ENDPOINT",
@@ -191,7 +193,7 @@ def test_unconfigured_uses_keyless_exa_mcp():
     assert resp.results[1].extra["author"] == "Jane"
     assert resp.route["fallback"] is False
     skipped = [a["backend"] for a in resp.route["attempts"] if a["status"] == "skipped"]
-    assert skipped == ["tavily", "exa", "serper", "brave", "jina", "searxng"]
+    assert skipped == ["tavily", "exa", "serper", "dataforseo", "brave", "jina", "searxng"]
     md = resp.to_markdown()
     assert "_served by exa_mcp_" in md
     assert "<https://one.example/page>" in md
@@ -467,6 +469,125 @@ def test_serper_operators_and_recency(monkeypatch):
     assert sent["tbs"] == "qdr:d"
 
 
+def dataforseo_body(items: list[dict[str, Any]] | None = None, *, code: int = 20000, message: str = "Ok.") -> Any:
+    task = {"status_code": code, "status_message": message, "result": [{"items": items}] if items is not None else None}
+    return {"status_code": 20000, "status_message": "Ok.", "tasks": [task]}
+
+
+def test_dataforseo_parses_google_results(monkeypatch):
+    monkeypatch.setenv("DATAFORSEO_API_KEY", "me@example.com:pass")
+    items = [
+        {"type": "paid", "title": "Ad", "url": "https://ad.example/", "description": "buy"},
+        {"type": "answer_box", "text": ["42", "is the answer"]},
+        {
+            "type": "organic",
+            "rank_group": 1,
+            "title": "One",
+            "url": "https://one.example/",
+            "description": "First.",
+            "timestamp": "2026-11-15 12:57:46 +00:00",
+        },
+        {"type": "people_also_ask", "title": "Why?"},
+        {"type": "organic", "rank_group": 2, "title": "Two", "url": "https://two.example/", "description": None},
+    ]
+    sess = FakeSession([("POST", "api.dataforseo.com", FakeResp(json_data=dataforseo_body(items)))])
+    resp = web_search("100% c++", session=sess)
+
+    assert resp.served_by == "dataforseo"
+    assert [(r.title, r.url, r.snippet) for r in resp.results] == [
+        ("One", "https://one.example/", "First."),
+        ("Two", "https://two.example/", ""),
+    ]
+    assert resp.results[0].extra == {"position": 1, "published_date": "2026-11-15 12:57:46+00:00"}
+    assert resp.answer == "42 is the answer"
+
+    _, url, kw = sess.calls[0]
+    assert url.endswith("/v3/serp/google/organic/live/advanced")
+    assert kw["headers"]["Authorization"] == "Basic " + base64.b64encode(b"me@example.com:pass").decode()
+    assert kw["timeout"] == 30.0
+    assert kw["json"] == [
+        {
+            "keyword": "100%25 c%2B%2B",
+            "location_code": 2840,
+            "language_code": "en",
+            "depth": 10,
+            "resolve_poisoned_results": True,
+        }
+    ]
+
+
+def test_dataforseo_filters_and_paging(monkeypatch):
+    monkeypatch.setenv("DATAFORSEO_API_KEY", "u:p")
+    now = datetime.now(timezone.utc)
+
+    def item(url: str, age_days: int) -> dict[str, Any]:
+        stamp = (now - timedelta(days=age_days)).strftime("%Y-%m-%d %H:%M:%S +00:00")
+        return {"type": "organic", "title": "t", "url": url, "timestamp": stamp}
+
+    items = [item("https://a.com/new", 2), item("https://a.com/old", 90), item("https://b.a.com/x", 1)]
+    sess = FakeSession([("POST", "api.dataforseo.com", FakeResp(json_data=dataforseo_body(items)))])
+    resp = web_search(
+        "q", max_results=12, include_domains=["a.com"], exclude_domains=["b.a.com"], recency_days=7, session=sess
+    )
+    sent = sess.calls[0][2]["json"][0]
+    assert sent["keyword"] == "q site:a.com"  # the exclusion is applied locally: operators cost 5x
+    assert sent["search_param"] == "tbs=qdr:w"
+    assert sent["depth"] == 20
+    assert [r.url for r in resp.results] == ["https://a.com/new"]
+
+
+def test_dataforseo_accepts_the_base64_pair():
+    token = base64.b64encode(b"u:p").decode()
+    for key in ("u:p", token, f"Basic {token}"):
+        assert search_mod.DataForSEOBackend(api_key=key)._authorization() == f"Basic {token}"
+
+
+def test_dataforseo_malformed_key_fails_over_without_a_request(monkeypatch):
+    monkeypatch.setenv("DATAFORSEO_API_KEY", "just-a-password")
+    sess = FakeSession([("POST", "mcp.exa.ai", exa_mcp_handler())])
+    resp = web_search("q", session=sess)
+    assert resp.served_by == "exa_mcp"
+    failed = [a for a in resp.route["attempts"] if a["status"] == "error"]
+    assert [a["backend"] for a in failed] == ["dataforseo"]
+    assert "just-a-password" not in json.dumps(resp.route)
+
+
+@pytest.mark.parametrize(
+    ("code", "category", "tries"),
+    [
+        (40100, "auth", 1),
+        (40210, "billing", 1),
+        (40207, "permission", 1),
+        (40202, "rate_limit", 1),
+        (40501, "unsupported", 1),
+        (40103, "server_error", 2),
+        (50000, "server_error", 2),
+    ],
+)
+def test_dataforseo_body_errors_fail_over(monkeypatch, code, category, tries):
+    """DataForSEO answers HTTP 200 and puts the error in the body."""
+    monkeypatch.setenv("DATAFORSEO_API_KEY", "u:p")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    body = dataforseo_body(code=code, message="nope")
+    sess = FakeSession(
+        [("POST", "api.dataforseo.com", FakeResp(json_data=body)), ("POST", "mcp.exa.ai", exa_mcp_handler())]
+    )
+    resp = web_search("q", session=sess)
+    assert resp.served_by == "exa_mcp"
+    failed = [a for a in resp.route["attempts"] if a["status"] == "error"]
+    assert {a["category"] for a in failed} == {category}
+    assert len(sess.called("api.dataforseo.com")) == tries
+
+
+@pytest.mark.parametrize("code", [40102, 40106])
+def test_dataforseo_empty_or_partial_results_are_an_answer(monkeypatch, code):
+    monkeypatch.setenv("DATAFORSEO_API_KEY", "u:p")
+    sess = FakeSession([("POST", "api.dataforseo.com", FakeResp(json_data=dataforseo_body(code=code)))])
+    resp = web_search("q", session=sess)
+    assert resp.served_by == "dataforseo"
+    assert resp.results == []
+
+
 def test_searxng_backend_with_endpoint(monkeypatch):
     monkeypatch.setenv("SEARXNG_ENDPOINT", "https://searx.example/")
     sess = FakeSession(
@@ -615,6 +736,17 @@ def test_web_search_tool_pinned_provider_errors_are_scrubbed():
     assert out.startswith("Error:")
     assert "ConnectionError" in out
     assert "supersecretvalue123" not in out
+
+
+def test_web_search_tool_uses_dataforseo_from_settings(monkeypatch):
+    monkeypatch.setattr("prompture.tools.web_search.settings", SimpleNamespace(dataforseo_api_key="u:p"))
+    body = dataforseo_body([{"type": "organic", "title": "One", "url": "https://one.example/", "description": "d"}])
+    sess = FakeSession([("POST", "api.dataforseo.com", FakeResp(json_data=body))])
+    tool = WebSearchTool(session=sess)  # type: ignore[arg-type]
+    assert tool.provider == "dataforseo"
+    out = tool.to_tool_definition().function(query="q")
+    assert "<https://one.example/>" in out
+    assert "_served by dataforseo_" in out
 
 
 def test_web_search_tool_accepts_new_providers():

@@ -172,7 +172,7 @@ class TestSetupWizard:
         assert checks.calls == []
 
     def test_web_search_keys(self, home, checks, local_env):
-        inputs = ["", "", "y", "tvly-secret-key-123456", "", "", "", "n", "y"]
+        inputs = ["", "", "y", "tvly-secret-key-123456", "", "", "", "", "n", "y"]
         result = CliRunner().invoke(setup, [], input="\n".join(inputs) + "\n")
         assert result.exit_code == 0, result.output
         assert CredentialStore().get("TAVILY_API_KEY") == "tvly-secret-key-123456"
